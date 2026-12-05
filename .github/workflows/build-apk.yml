@@ -1,0 +1,58 @@
+name: Build Fajr Iron Alarm v2 APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Setup Java JDK 17
+      uses: actions/setup-java@v4
+      with:
+        distribution: 'temurin'
+        java-version: '17'
+
+    - name: Setup .NET 8
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '8.0.x'
+
+    - name: Install .NET Android Workload
+      run: dotnet workload install android
+
+    - name: Generate Release Signing Keystore
+      run: |
+        keytool -genkeypair -v \
+          -keystore fajr-release.keystore \
+          -alias fajrkey \
+          -keyalg RSA -keysize 2048 -validity 10000 \
+          -storepass FajrIron2026! -keypass FajrIron2026! \
+          -dname "CN=FajrIronAlarm, OU=Dev, O=Yasser, L=Ibb, ST=Ibb, C=YE"
+
+    - name: Restore dependencies
+      run: dotnet restore FajrIronAlarm.csproj
+
+    - name: Build & Sign Release APK
+      run: |
+        dotnet publish FajrIronAlarm.csproj -c Release -f net8.0-android \
+          -p:AndroidPackageFormat=apk \
+          -p:AndroidKeyStore=true \
+          -p:AndroidSigningKeyStore=fajr-release.keystore \
+          -p:AndroidSigningKeyAlias=fajrkey \
+          -p:AndroidSigningKeyPass=FajrIron2026! \
+          -p:AndroidSigningStorePass=FajrIron2026!
+
+    - name: Upload Signed APK Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: FajrIronAlarm-v2-APK
+        path: bin/Release/net8.0-android/publish/*-Signed.apk

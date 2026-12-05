@@ -1,0 +1,1037 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using Android;
+using Android.App;
+using Android.Content;
+using Android.Content.PM;
+using Android.Graphics;
+using Android.Hardware;
+using Android.Locations;
+using Android.Media;
+using Android.OS;
+using Android.Provider;
+using Android.Views;
+using Android.Widget;
+using FajrIronAlarm.Models;
+using FajrIronAlarm.Utils;
+using FajrIronAlarm.Views;
+
+namespace FajrIronAlarm
+{
+    [Activity(
+        Name = "com.yasser.fajrironalarm.MainActivity",
+        Label = "منبه الفجر الحديدي",
+        MainLauncher = true,
+        Exported = true,
+        ScreenOrientation = ScreenOrientation.Portrait)]
+    public class MainActivity : Activity, ISensorEventListener
+    {
+        private const int ReqPickFajrAudio = 2001;
+        private const int ReqPickOtherAudio = 2002;
+        private const int ReqPickSinglePrayerAudio = 2003;
+        private const int ReqScanSetQr = 2004;
+        private const int ReqPermissions = 2005;
+
+        private PrayerId _pendingAudioPrayer = PrayerId.Fajr;
+        private int _activeTab = 0;
+
+        private FrameLayout _tabContainer = null!;
+        private View[] _tabViews = new View[4];
+        private Button[] _tabButtons = new Button[4];
+
+        private TextView _txtHijriDate = null!;
+        private TextView _txtGregDate = null!;
+        private TextView _txtNextPrayerName = null!;
+        private TextView _txtNextCountdown = null!;
+        private TextView _txtStreakBadge = null!;
+        private LinearLayout _prayerListContainer = null!;
+
+        private TextView _txtVolumePct = null!;
+        private TextView _txtFajrAudioStatus = null!;
+        private TextView _txtOtherAudioStatus = null!;
+        private MediaPlayer? _previewPlayer;
+
+        private TextView _txtQrStatus = null!;
+        private TextView _txtStreakSummary = null!;
+
+        private QiblaCompassView _qiblaCompass = null!;
+        private TextView _txtQiblaInfo = null!;
+        private TextView _txtCoordsInfo = null!;
+        private SensorManager? _sensorManager;
+        private Sensor? _accelSensor;
+        private Sensor? _magSensor;
+        private float[]? _lastGravity;
+        private float[]? _lastGeomagnetic;
+        private float _currentAzimuth = 0f;
+
+        private Handler _uiHandler = null!;
+        private Java.Lang.IRunnable _countdownRunnable = null!;
+
+        protected override void OnCreate(Bundle? savedInstanceState)
+        {
+            base.OnCreate(savedInstanceState);
+
+            NotificationHelper.EnsureChannels(this);
+            RequestInitialPermissions();
+            BuildTabbedShell();
+
+            _sensorManager = (SensorManager?)GetSystemService(SensorService);
+            _accelSensor = _sensorManager?.GetDefaultSensor(SensorType.Accelerometer);
+            _magSensor = _sensorManager?.GetDefaultSensor(SensorType.MagneticField);
+
+            _uiHandler = new Handler(Looper.MainLooper!);
+            _countdownRunnable = new Java.Lang.Runnable(() =>
+            {
+                UpdateLiveCountdown();
+                _uiHandler.PostDelayed(_countdownRunnable, 1000);
+            });
+
+            SwitchTab(0);
+            RefreshAllData();
+            AlarmScheduler.ScheduleAll(this);
+        }
+
+        protected override void OnResume()
+        {
+            base.OnResume();
+            RefreshAllData();
+            _uiHandler.Post(_countdownRunnable);
+            if (_activeTab == 3) RegisterCompassSensors();
+        }
+
+        protected override void OnPause()
+        {
+            base.OnPause();
+            _uiHandler.RemoveCallbacks(_countdownRunnable);
+            UnregisterCompassSensors();
+            StopPreviewAudio();
+        }
+
+        private void RequestInitialPermissions()
+        {
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.M)
+            {
+                var perms = new List<string>
+                {
+                    Manifest.Permission.Camera,
+                    Manifest.Permission.AccessFineLocation,
+                    Manifest.Permission.AccessCoarseLocation
+                };
+                if (Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu)
+                {
+                    perms.Add(Manifest.Permission.PostNotifications);
+                    perms.Add(Manifest.Permission.ReadMediaAudio);
+                }
+                else
+                {
+                    perms.Add(Manifest.Permission.ReadExternalStorage);
+                }
+                RequestPermissions(perms.ToArray(), ReqPermissions);
+            }
+        }
+
+        private void BuildTabbedShell()
+        {
+            var outer = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            outer.SetBackgroundColor(Color.ParseColor("#071820"));
+
+            _tabContainer = new FrameLayout(this);
+            _tabContainer.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f);
+
+            _tabViews[0] = BuildTabPrayers();
+            _tabViews[1] = BuildTabAudio();
+            _tabViews[2] = BuildTabChallenges();
+            _tabViews[3] = BuildTabQiblaSettings();
+
+            foreach (var v in _tabViews)
+            {
+                v.Visibility = ViewStates.Gone;
+                _tabContainer.AddView(v);
+            }
+
+            outer.AddView(_tabContainer);
+
+            var navBar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            navBar.SetBackgroundColor(Color.ParseColor("#0B222C"));
+            navBar.SetPadding(8, 12, 8, 14);
+            navBar.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+
+            string[] labels = { "🕌\nالمواقيت", "🔊\nالصوتيات", "🛡️\nالتحديات", "🧭\nالقبلة والضبط" };
+            for (int i = 0; i < 4; i++)
+            {
+                int idx = i;
+                var btn = new Button(this)
+                {
+                    Text = labels[i],
+                    TextSize = 12,
+                    Gravity = GravityFlags.Center
+                };
+                btn.SetAllCaps(false);
+                var bp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+                bp.SetMargins(4, 0, 4, 0);
+                btn.LayoutParameters = bp;
+                btn.Click += (s, e) => SwitchTab(idx);
+                _tabButtons[i] = btn;
+                navBar.AddView(btn);
+            }
+
+            outer.AddView(navBar);
+            SetContentView(outer);
+        }
+
+        private void SwitchTab(int index)
+        {
+            _activeTab = index;
+            for (int i = 0; i < 4; i++)
+            {
+                _tabViews[i].Visibility = (i == index) ? ViewStates.Visible : ViewStates.Gone;
+                _tabButtons[i].SetBackgroundColor(Color.ParseColor(i == index ? "#0F766E" : "#0B222C"));
+                _tabButtons[i].SetTextColor(Color.ParseColor(i == index ? "#FBBF24" : "#94A3B8"));
+            }
+
+            if (index == 3) RegisterCompassSensors();
+            else UnregisterCompassSensors();
+        }
+
+        private View BuildTabPrayers()
+        {
+            var scroll = new ScrollView(this);
+            var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            root.SetPadding(28, 36, 28, 36);
+
+            var hero = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            hero.SetBackgroundColor(Color.ParseColor("#0E313D"));
+            hero.SetPadding(28, 26, 28, 26);
+            var hLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            hLp.SetMargins(0, 0, 0, 22);
+            hero.LayoutParameters = hLp;
+
+            _txtHijriDate = new TextView(this) { TextSize = 18, Gravity = GravityFlags.Center };
+            _txtHijriDate.SetTextColor(Color.ParseColor("#FBBF24"));
+            _txtHijriDate.SetTypeface(null, TypefaceStyle.Bold);
+            hero.AddView(_txtHijriDate);
+
+            _txtGregDate = new TextView(this) { TextSize = 12, Gravity = GravityFlags.Center };
+            _txtGregDate.SetTextColor(Color.ParseColor("#94A3B8"));
+            _txtGregDate.SetPadding(0, 4, 0, 14);
+            hero.AddView(_txtGregDate);
+
+            _txtNextPrayerName = new TextView(this) { TextSize = 16, Gravity = GravityFlags.Center };
+            _txtNextPrayerName.SetTextColor(Color.ParseColor("#38BDF8"));
+            hero.AddView(_txtNextPrayerName);
+
+            _txtNextCountdown = new TextView(this) { TextSize = 36, Gravity = GravityFlags.Center };
+            _txtNextCountdown.SetTextColor(Color.White);
+            _txtNextCountdown.SetTypeface(null, TypefaceStyle.Bold);
+            _txtNextCountdown.SetPadding(0, 4, 0, 12);
+            hero.AddView(_txtNextCountdown);
+
+            _txtStreakBadge = new TextView(this) { TextSize = 13, Gravity = GravityFlags.Center };
+            _txtStreakBadge.SetTextColor(Color.ParseColor("#34D399"));
+            _txtStreakBadge.SetBackgroundColor(Color.ParseColor("#08242C"));
+            _txtStreakBadge.SetPadding(16, 10, 16, 10);
+            hero.AddView(_txtStreakBadge);
+
+            root.AddView(hero);
+
+            var hint = new TextView(this)
+            {
+                Text = "اضغط على أي صلاة لتخصيص نمط التنبيه (حديدي / آذان / إشعار صامت / معطّل) والإقامة والتمهيد:",
+                TextSize = 12
+            };
+            hint.SetTextColor(Color.ParseColor("#CBD5E1"));
+            hint.SetPadding(4, 0, 4, 14);
+            root.AddView(hint);
+
+            _prayerListContainer = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            root.AddView(_prayerListContainer);
+
+            var btnAzkar = CreateButton("🌅 قراءة أذكار الاستيقاظ والصباح ودعاء الأذان", "#0F766E");
+            btnAzkar.Click += (s, e) => ShowAzkarDialog();
+            root.AddView(btnAzkar);
+
+            var btnTestIron = CreateButton("🔥 تجربة المنبه الحديدي الآن (تجاوز الصمت + التحديات)", "#DC2626");
+            btnTestIron.Click += (s, e) => AlarmReceiver.StartAlarmService(this, PrayerId.Fajr, isIronMode: true, isWakeupCheck: false);
+            root.AddView(btnTestIron);
+
+            scroll.AddView(root);
+            return scroll;
+        }
+
+        private void PopulatePrayerRows()
+        {
+            _prayerListContainer.RemoveAllViews();
+            DateTime now = DateTime.Now;
+            var times = GetTodayTimes(now);
+
+            AddPrayerRow(PrayerId.Fajr, times.Fajr);
+            AddInfoOnlyRow("☀️ الشروق", times.Sunrise, "وقت انتهاء صلاة الفجر");
+            AddPrayerRow(PrayerId.Dhuhr, times.Dhuhr);
+            AddPrayerRow(PrayerId.Asr, times.Asr);
+            AddPrayerRow(PrayerId.Maghrib, times.Maghrib);
+            AddPrayerRow(PrayerId.Isha, times.Isha);
+            AddPrayerRow(PrayerId.LastThird, times.LastThirdOfNight);
+
+            DateTime manualDt = new DateTime(now.Year, now.Month, now.Day, AppPrefs.GetManualHour(this), AppPrefs.GetManualMinute(this), 0);
+            AddPrayerRow(PrayerId.Manual, manualDt);
+        }
+
+        private void AddInfoOnlyRow(string title, DateTime dt, string sub)
+        {
+            var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            row.SetBackgroundColor(Color.ParseColor("#0A2029"));
+            row.SetPadding(22, 16, 22, 16);
+            var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            lp.SetMargins(0, 0, 0, 12);
+            row.LayoutParameters = lp;
+
+            var left = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            left.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+
+            var tvT = new TextView(this) { Text = title, TextSize = 15 };
+            tvT.SetTextColor(Color.ParseColor("#FDE68A"));
+            left.AddView(tvT);
+
+            var tvS = new TextView(this) { Text = sub, TextSize = 11 };
+            tvS.SetTextColor(Color.ParseColor("#94A3B8"));
+            left.AddView(tvS);
+
+            var tvTime = new TextView(this) { Text = dt.ToString("hh:mm tt"), TextSize = 16, Gravity = GravityFlags.CenterVertical };
+            tvTime.SetTextColor(Color.ParseColor("#FDE68A"));
+
+            row.AddView(left);
+            row.AddView(tvTime);
+            _prayerListContainer.AddView(row);
+        }
+
+        private void AddPrayerRow(PrayerId pid, DateTime baseTime)
+        {
+            var mode = AppPrefs.GetPrayerAlertMode(this, pid);
+            int offset = AppPrefs.GetPrayerOffsetMinutes(this, pid);
+            DateTime effectiveTime = pid == PrayerId.Manual ? baseTime : baseTime.AddMinutes(offset);
+
+            var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            row.SetBackgroundColor(Color.ParseColor(mode == AlertMode.IronAlarm ? "#241418" : "#112D38"));
+            row.SetPadding(24, 20, 24, 20);
+            var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            lp.SetMargins(0, 0, 0, 14);
+            row.LayoutParameters = lp;
+
+            var left = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            left.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+
+            var tvName = new TextView(this) { Text = PrayerMeta.GetArabicName(pid), TextSize = 17 };
+            tvName.SetTextColor(Color.White);
+            tvName.SetTypeface(null, TypefaceStyle.Bold);
+            left.AddView(tvName);
+
+            string extras = PrayerMeta.GetAlertModeLabel(mode);
+            if (offset != 0 && pid != PrayerId.Manual) extras += $" • تعديل {(offset > 0 ? "+" : "")}{offset}د";
+            if (pid != PrayerId.Manual && AppPrefs.IsPreAdhanEnabled(this, pid)) extras += $" • تمهيد {AppPrefs.GetPreAdhanMinutes(this, pid)}د";
+            if ((int)pid <= 4 && AppPrefs.IsIqamahEnabled(this, pid)) extras += $" • إقامة {AppPrefs.GetIqamahMinutes(this, pid)}د";
+
+            var tvSub = new TextView(this) { Text = extras, TextSize = 12 };
+            tvSub.SetTextColor(Color.ParseColor(mode == AlertMode.IronAlarm ? "#FBBF24" : (mode == AlertMode.Disabled ? "#64748B" : "#34D399")));
+            tvSub.SetPadding(0, 4, 0, 0);
+            left.AddView(tvSub);
+
+            var tvTime = new TextView(this)
+            {
+                Text = effectiveTime.ToString("hh:mm tt") + "\n⚙️ تعديل",
+                TextSize = 15,
+                Gravity = GravityFlags.Center
+            };
+            tvTime.SetTextColor(Color.ParseColor("#38BDF8"));
+            tvTime.SetTypeface(null, TypefaceStyle.Bold);
+
+            row.AddView(left);
+            row.AddView(tvTime);
+            row.Click += (s, e) => OpenPrayerConfigDialog(pid);
+            _prayerListContainer.AddView(row);
+        }
+
+        private void OpenPrayerConfigDialog(PrayerId pid)
+        {
+            var scroll = new ScrollView(this);
+            var box = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            box.SetPadding(36, 24, 36, 24);
+
+            var lblMode = new TextView(this) { Text = "نمط التنبيه لهذه الصلاة:", TextSize = 15 };
+            lblMode.SetTypeface(null, TypefaceStyle.Bold);
+            box.AddView(lblMode);
+
+            var rgMode = new RadioGroup(this);
+            string[] modeTexts = {
+                "🔇 معطّل (بدون صوت أو إشعار)",
+                "🔔 إشعار صامت فقط",
+                "🕌 صوت (آذان) + إشعار عادي",
+                "🔥 منبه حديدي قسري (تجاوز عدم الإزعاج + تحديات)"
+            };
+            var currentMode = AppPrefs.GetPrayerAlertMode(this, pid);
+            for (int i = 0; i < 4; i++)
+            {
+                var rb = new RadioButton(this) { Text = modeTexts[i], Id = 100 + i };
+                rgMode.AddView(rb);
+                if ((int)currentMode == i) rb.Checked = true;
+            }
+            box.AddView(rgMode);
+
+            if (pid == PrayerId.Manual)
+            {
+                var btnTime = new Button(this) { Text = $"🕒 تغيير الوقت ({AppPrefs.GetManualHour(this):D2}:{AppPrefs.GetManualMinute(this):D2})" };
+                btnTime.Click += (s, e) =>
+                {
+                    new TimePickerDialog(this, (ts, ta) =>
+                    {
+                        AppPrefs.SetManualHour(this, ta.HourOfDay);
+                        AppPrefs.SetManualMinute(this, ta.Minute);
+                        btnTime.Text = $"🕒 تغيير الوقت ({ta.HourOfDay:D2}:{ta.Minute:D2})";
+                    }, AppPrefs.GetManualHour(this), AppPrefs.GetManualMinute(this), false).Show();
+                };
+                box.AddView(btnTime);
+            }
+
+            EditText? edtOffset = null;
+            if (pid != PrayerId.Manual)
+            {
+                box.AddView(new TextView(this) { Text = "\nتقديم (-) أو تأخير (+) بالدقائق (مثال: -10 أو 0):", TextSize = 14 });
+                edtOffset = new EditText(this)
+                {
+                    Text = AppPrefs.GetPrayerOffsetMinutes(this, pid).ToString(),
+                    InputType = Android.Text.InputTypes.ClassNumber | Android.Text.InputTypes.NumberFlagSigned
+                };
+                box.AddView(edtOffset);
+            }
+
+            Switch? swPre = null;
+            EditText? edtPreMin = null;
+            if (pid != PrayerId.Manual)
+            {
+                swPre = new Switch(this) { Text = "تفعيل تنبيه تمهيدي قبل الأذان", Checked = AppPrefs.IsPreAdhanEnabled(this, pid) };
+                box.AddView(swPre);
+                edtPreMin = new EditText(this)
+                {
+                    Hint = "الدقائق قبل الأذان (مثال: 15)",
+                    Text = AppPrefs.GetPreAdhanMinutes(this, pid).ToString(),
+                    InputType = Android.Text.InputTypes.ClassNumber
+                };
+                box.AddView(edtPreMin);
+            }
+
+            Switch? swIq = null;
+            EditText? edtIqMin = null;
+            if ((int)pid <= 4)
+            {
+                swIq = new Switch(this) { Text = "تفعيل تنبيه الإقامة بعد الأذان", Checked = AppPrefs.IsIqamahEnabled(this, pid) };
+                box.AddView(swIq);
+                edtIqMin = new EditText(this)
+                {
+                    Hint = "دقائق الإقامة بعد الأذان",
+                    Text = AppPrefs.GetIqamahMinutes(this, pid).ToString(),
+                    InputType = Android.Text.InputTypes.ClassNumber
+                };
+                box.AddView(edtIqMin);
+            }
+
+            var lblSound = new TextView(this) { Text = "\nالنغمة الخاصة بهذه الصلاة:", TextSize = 14 };
+            lblSound.SetTypeface(null, TypefaceStyle.Bold);
+            box.AddView(lblSound);
+
+            var spSound = new Spinner(this);
+            string[] soundChoices = {
+                "الإعداد العام للتطبيق",
+                "🔔 جرس حديدي مزدوج (مدمج)",
+                "🚨 صفارة إنذار عسكرية (مدمج)",
+                "⚡ نبض طوارئ حاد (مدمج)",
+                "📂 ملف MP3 مخصص لهذه الصلاة"
+            };
+            spSound.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerDropDownItem, soundChoices);
+            spSound.SetSelection(AppPrefs.GetPrayerSoundType(this, pid) + 1);
+            box.AddView(spSound);
+
+            var btnPickSingle = new Button(this) { Text = "📂 اختيار ملف MP3 خاص بهذه الصلاة من الهاتف" };
+            btnPickSingle.Click += (s, e) =>
+            {
+                _pendingAudioPrayer = pid;
+                LaunchAudioPicker(ReqPickSinglePrayerAudio);
+            };
+            box.AddView(btnPickSingle);
+
+            scroll.AddView(box);
+
+            new AlertDialog.Builder(this)
+                .SetTitle($"⚙️ إعدادات {PrayerMeta.GetArabicName(pid)}")!
+                .SetView(scroll)!
+                .SetPositiveButton("💾 حفظ", (s, e) =>
+                {
+                    int chosenMode = rgMode.CheckedRadioButtonId - 100;
+                    if (chosenMode >= 0 && chosenMode <= 3)
+                        AppPrefs.SetPrayerAlertMode(this, pid, (AlertMode)chosenMode);
+
+                    if (edtOffset != null && int.TryParse(edtOffset.Text, out int off))
+                        AppPrefs.SetPrayerOffsetMinutes(this, pid, Math.Clamp(off, -60, 60));
+
+                    if (swPre != null) AppPrefs.SetPreAdhanEnabled(this, pid, swPre.Checked);
+                    if (edtPreMin != null && int.TryParse(edtPreMin.Text, out int pm))
+                        AppPrefs.SetPreAdhanMinutes(this, pid, Math.Clamp(pm, 1, 60));
+
+                    if (swIq != null) AppPrefs.SetIqamahEnabled(this, pid, swIq.Checked);
+                    if (edtIqMin != null && int.TryParse(edtIqMin.Text, out int iqm))
+                        AppPrefs.SetIqamahMinutes(this, pid, Math.Clamp(iqm, 1, 60));
+
+                    AppPrefs.SetPrayerSoundType(this, pid, spSound.SelectedItemPosition - 1);
+
+                    AlarmScheduler.ScheduleAll(this);
+                    RefreshAllData();
+                    Toast.MakeText(this, $"تم حفظ إعدادات {PrayerMeta.GetArabicName(pid)}", ToastLength.Short)!.Show();
+                })!
+                .SetNegativeButton("إلغاء", (s, e) => { })!
+                .Show();
+        }
+
+        private View BuildTabAudio()
+        {
+            var scroll = new ScrollView(this);
+            var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            root.SetPadding(28, 36, 28, 36);
+
+            var cardVol = CreateCard("🔊 التحكم المستقل بالصوت والأزرار");
+
+            _txtVolumePct = new TextView(this) { TextSize = 15 };
+            _txtVolumePct.SetTextColor(Color.ParseColor("#FBBF24"));
+            _txtVolumePct.SetTypeface(null, TypefaceStyle.Bold);
+            cardVol.AddView(_txtVolumePct);
+
+            var seekVol = new SeekBar(this) { Max = 90, Progress = Math.Max(0, AppPrefs.GetForcedVolumePercent(this) - 10) };
+            seekVol.ProgressChanged += (s, e) =>
+            {
+                int pct = e.Progress + 10;
+                AppPrefs.SetForcedVolumePercent(this, pct);
+                _txtVolumePct.Text = $"مستوى صوت المنبه الحديدي: {pct}% (مستقل عن صوت الجهاز)";
+            };
+            cardVol.AddView(seekVol);
+
+            cardVol.AddView(CreateSwitch("قفل أزرار رفع وخفض الصوت أثناء الرنين الحديدي", AppPrefs.IsVolumeButtonsLocked(this), v => AppPrefs.SetVolumeButtonsLocked(this, v)));
+            cardVol.AddView(CreateSwitch("التصعيد الذكي (يبدأ بالآذان ثم يتحول لجرس حديدي 100% بعد 45 ثانية)", AppPrefs.IsAudioEscalationEnabled(this), v => AppPrefs.SetAudioEscalationEnabled(this, v)));
+            root.AddView(cardVol);
+
+            var cardFajrSound = CreateCard("🕌 نغمة صلاة الفجر (والمنبه اليدوي)");
+            var rgFajr = new RadioGroup(this);
+            string[] opts = { "🔔 جرس حديدي مزدوج عنيف", "🚨 صفارة إنذار عسكرية", "⚡ نبض ترددي حاد للطوارئ", "🕌 ملف آذان الفجر (MP3 من الهاتف)" };
+            for (int i = 0; i < opts.Length; i++)
+            {
+                var rb = new RadioButton(this) { Text = opts[i], Id = 600 + i, TextSize = 14 };
+                rb.SetTextColor(Color.ParseColor("#E2E8F0"));
+                rgFajr.AddView(rb);
+                if (AppPrefs.GetDefaultFajrSoundType(this) == i) rb.Checked = true;
+            }
+            rgFajr.CheckedChange += (s, e) =>
+            {
+                int idx = e.CheckedId - 600;
+                if (idx >= 0 && idx <= 3) AppPrefs.SetDefaultFajrSoundType(this, idx);
+            };
+            cardFajrSound.AddView(rgFajr);
+
+            _txtFajrAudioStatus = new TextView(this) { TextSize = 12 };
+            _txtFajrAudioStatus.SetTextColor(Color.ParseColor("#94A3B8"));
+            cardFajrSound.AddView(_txtFajrAudioStatus);
+
+            var btnPickFajr = CreateButton("📂 اختيار ملف آذان الفجر من الهاتف", "#0F766E");
+            btnPickFajr.Click += (s, e) => LaunchAudioPicker(ReqPickFajrAudio);
+            cardFajrSound.AddView(btnPickFajr);
+            root.AddView(cardFajrSound);
+
+            var cardOtherSound = CreateCard("🕌 نغمة بقية الصلوات (الظهر، العصر، المغرب، العشاء)");
+            var rgOther = new RadioGroup(this);
+            string[] optsOther = { "🔔 جرس حديدي مدمج", "🚨 صفارة إنذار مدمجة", "⚡ نبض طوارئ مدمج", "🕌 ملف آذان عام (MP3 من الهاتف)" };
+            for (int i = 0; i < optsOther.Length; i++)
+            {
+                var rb = new RadioButton(this) { Text = optsOther[i], Id = 700 + i, TextSize = 14 };
+                rb.SetTextColor(Color.ParseColor("#E2E8F0"));
+                rgOther.AddView(rb);
+                if (AppPrefs.GetDefaultOtherSoundType(this) == i) rb.Checked = true;
+            }
+            rgOther.CheckedChange += (s, e) =>
+            {
+                int idx = e.CheckedId - 700;
+                if (idx >= 0 && idx <= 3) AppPrefs.SetDefaultOtherSoundType(this, idx);
+            };
+            cardOtherSound.AddView(rgOther);
+
+            _txtOtherAudioStatus = new TextView(this) { TextSize = 12 };
+            _txtOtherAudioStatus.SetTextColor(Color.ParseColor("#94A3B8"));
+            cardOtherSound.AddView(_txtOtherAudioStatus);
+
+            var btnPickOther = CreateButton("📂 اختيار ملف آذان لبقية الصلوات", "#1E3A8A");
+            btnPickOther.Click += (s, e) => LaunchAudioPicker(ReqPickOtherAudio);
+            cardOtherSound.AddView(btnPickOther);
+            root.AddView(cardOtherSound);
+
+            var cardPreview = CreateCard("🎧 معاينة سريعة للأصوات المدمجة");
+            var btnP0 = CreateButton("▶️ سماع الجرس الحديدي العنيف", "#B45309");
+            btnP0.Click += (s, e) => PreviewBuiltIn(0);
+            cardPreview.AddView(btnP0);
+
+            var btnP1 = CreateButton("▶️ سماع صفارة الإنذار العسكرية", "#991B1B");
+            btnP1.Click += (s, e) => PreviewBuiltIn(1);
+            cardPreview.AddView(btnP1);
+
+            var btnP2 = CreateButton("▶️ سماع النبض الترددي الحاد", "#7C2D12");
+            btnP2.Click += (s, e) => PreviewBuiltIn(2);
+            cardPreview.AddView(btnP2);
+
+            var btnStopP = CreateButton("⏹️ إيقاف المعاينة", "#374151");
+            btnStopP.Click += (s, e) => StopPreviewAudio();
+            cardPreview.AddView(btnStopP);
+            root.AddView(cardPreview);
+
+            scroll.AddView(root);
+            return scroll;
+        }
+
+        private View BuildTabChallenges()
+        {
+            var scroll = new ScrollView(this);
+            var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            root.SetPadding(28, 36, 28, 36);
+
+            var cardStreak = CreateCard("🏆 سجل الالتزام بصلاة الفجر");
+            _txtStreakSummary = new TextView(this) { TextSize = 15 };
+            _txtStreakSummary.SetTextColor(Color.ParseColor("#34D399"));
+            cardStreak.AddView(_txtStreakSummary);
+            root.AddView(cardStreak);
+
+            var cardCh = CreateCard("🛡️ تحديات إيقاف المنبه الحديدي");
+            cardCh.AddView(CreateSwitch("تحدي المسائل الحسابية (3 مسائل)", AppPrefs.IsMathChallengeEnabled(this), v => AppPrefs.SetMathChallengeEnabled(this, v)));
+            cardCh.AddView(CreateSwitch("تحدي هزّ الهاتف بقوة (35 هزّة)", AppPrefs.IsShakeChallengeEnabled(this), v => AppPrefs.SetShakeChallengeEnabled(this, v)));
+            cardCh.AddView(CreateSwitch("تحدي مسح رمز QR (خارج الغرفة)", AppPrefs.IsQrChallengeEnabled(this), v => AppPrefs.SetQrChallengeEnabled(this, v)));
+
+            _txtQrStatus = new TextView(this) { TextSize = 12 };
+            _txtQrStatus.SetTextColor(Color.ParseColor("#FBBF24"));
+            cardCh.AddView(_txtQrStatus);
+
+            var btnRegQr = CreateButton("📷 تسجيل رمز QR خاص بالكاميرا", "#4338CA");
+            btnRegQr.Click += (s, e) =>
+            {
+                var i = new Intent(this, typeof(QrScannerActivity));
+                i.PutExtra("MODE", "REGISTER");
+                StartActivityForResult(i, ReqScanSetQr);
+            };
+            cardCh.AddView(btnRegQr);
+
+            cardCh.AddView(CreateSwitch("فحص الاستيقاظ بعد 5 دقائق", AppPrefs.IsWakeupCheckEnabled(this), v => AppPrefs.SetWakeupCheckEnabled(this, v)));
+            cardCh.AddView(CreateSwitch("حماية ضد الإغلاق القسري من الخلفية", AppPrefs.IsAntiKillEnabled(this), v => AppPrefs.SetAntiKillEnabled(this, v)));
+            root.AddView(cardCh);
+
+            var cardExtras = CreateCard("✨ ميزات إضافية ذكية");
+            cardExtras.AddView(CreateSwitch("إظهار إشعار ثابت في الشريط العلوي للصلاة القادمة والتاريخ الهجري", AppPrefs.IsPersistentNotifEnabled(this), v =>
+            {
+                AppPrefs.SetPersistentNotifEnabled(this, v);
+                NotificationHelper.UpdatePersistentNotification(this);
+            }));
+
+            cardExtras.AddView(CreateSwitch("عرض أذكار الاستيقاظ تلقائياً بعد إيقاف المنبه", AppPrefs.IsPostAlarmAzkarEnabled(this), v => AppPrefs.SetPostAlarmAzkarEnabled(this, v)));
+
+            cardExtras.AddView(CreateSwitch("الوضع الصامت التلقائي في المسجد وقت الإقامة (20 دقيقة)", AppPrefs.IsMosqueAutoSilentEnabled(this), v =>
+            {
+                AppPrefs.SetMosqueAutoSilentEnabled(this, v);
+                AlarmScheduler.ScheduleAll(this);
+                if (v) EnsureDndPolicyPermission();
+            }));
+            root.AddView(cardExtras);
+
+            scroll.AddView(root);
+            return scroll;
+        }
+
+        private View BuildTabQiblaSettings()
+        {
+            var scroll = new ScrollView(this);
+            var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            root.SetPadding(28, 36, 28, 36);
+
+            var cardQibla = CreateCard("🧭 بوصلة القبلة (تعمل بدون إنترنت)");
+            _txtQiblaInfo = new TextView(this) { TextSize = 14, Gravity = GravityFlags.Center };
+            _txtQiblaInfo.SetTextColor(Color.ParseColor("#FBBF24"));
+            _txtQiblaInfo.SetPadding(0, 0, 0, 12);
+            cardQibla.AddView(_txtQiblaInfo);
+
+            _qiblaCompass = new QiblaCompassView(this);
+            _qiblaCompass.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 560);
+            cardQibla.AddView(_qiblaCompass);
+            root.AddView(cardQibla);
+
+            var cardLoc = CreateCard("📍 الموقع وطريقة الحساب والتاريخ الهجري");
+            _txtCoordsInfo = new TextView(this) { TextSize = 13 };
+            _txtCoordsInfo.SetTextColor(Color.ParseColor("#CBD5E1"));
+            cardLoc.AddView(_txtCoordsInfo);
+
+            var btnGps = CreateButton("🛰️ تحديث الموقع تلقائياً من GPS", "#0F766E");
+            btnGps.Click += (s, e) => UpdateLocationFromGps();
+            cardLoc.AddView(btnGps);
+
+            var lblMethod = new TextView(this) { Text = "\nطريقة حساب المواقيت:", TextSize = 14 };
+            lblMethod.SetTextColor(Color.White);
+            cardLoc.AddView(lblMethod);
+
+            var spMethod = new Spinner(this);
+            string[] methods = {
+                "رابطة العالم الإسلامي (معتمد في اليمن - 18°/17°)",
+                "تقويم أم القرى (السعودية - 18.5° / 90د)",
+                "الهيئة المصرية العامة للمساحة",
+                "جامعة العلوم الإسلامية بكراتشي"
+            };
+            spMethod.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerDropDownItem, methods);
+            spMethod.SetSelection((int)AppPrefs.GetCalcMethod(this));
+            spMethod.ItemSelected += (s, e) =>
+            {
+                if ((int)AppPrefs.GetCalcMethod(this) != e.Position)
+                {
+                    AppPrefs.SetCalcMethod(this, (CalcMethod)e.Position);
+                    AlarmScheduler.ScheduleAll(this);
+                    RefreshAllData();
+                }
+            };
+            cardLoc.AddView(spMethod);
+
+            var lblAsr = new TextView(this) { Text = "\nمذهب صلاة العصر:", TextSize = 14 };
+            lblAsr.SetTextColor(Color.White);
+            cardLoc.AddView(lblAsr);
+
+            var spAsr = new Spinner(this);
+            spAsr.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerDropDownItem,
+                new[] { "الشافعي والمالكي والحنبلي (الجمهور)", "المذهب الحنفي" });
+            spAsr.SetSelection(AppPrefs.GetAsrSchool(this));
+            spAsr.ItemSelected += (s, e) =>
+            {
+                if (AppPrefs.GetAsrSchool(this) != e.Position)
+                {
+                    AppPrefs.SetAsrSchool(this, e.Position);
+                    AlarmScheduler.ScheduleAll(this);
+                    RefreshAllData();
+                }
+            };
+            cardLoc.AddView(spAsr);
+
+            var lblHijri = new TextView(this) { Text = "\nتصحيح التاريخ الهجري حسب رؤية الهلال:", TextSize = 14 };
+            lblHijri.SetTextColor(Color.White);
+            cardLoc.AddView(lblHijri);
+
+            var spHijri = new Spinner(this);
+            spHijri.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerDropDownItem,
+                new[] { "-2 يوم", "-1 يوم", "0 (الافتراضي)", "+1 يوم", "+2 يوم" });
+            spHijri.SetSelection(AppPrefs.GetHijriOffset(this) + 2);
+            spHijri.ItemSelected += (s, e) =>
+            {
+                int newOff = e.Position - 2;
+                if (AppPrefs.GetHijriOffset(this) != newOff)
+                {
+                    AppPrefs.SetHijriOffset(this, newOff);
+                    NotificationHelper.UpdatePersistentNotification(this);
+                    RefreshAllData();
+                }
+            };
+            cardLoc.AddView(spHijri);
+            root.AddView(cardLoc);
+
+            var cardPerms = CreateCard("⚙️ صلاحيات النظام الأساسية");
+            var btnBat = CreateButton("🔋 استثناء التطبيق من توفير البطارية", "#1E3A8A");
+            btnBat.Click += (s, e) => OpenBatterySettings();
+            cardPerms.AddView(btnBat);
+
+            var btnExact = CreateButton("⏰ السماح بالمنبهات الدقيقة (أندرويد 12+)", "#1E3A8A");
+            btnExact.Click += (s, e) => OpenExactAlarmSettings();
+            cardPerms.AddView(btnExact);
+
+            var btnDnd = CreateButton("🔕 صلاحية عدم الإزعاج (للوضع الصامت في المسجد)", "#1E3A8A");
+            btnDnd.Click += (s, e) => EnsureDndPolicyPermission();
+            cardPerms.AddView(btnDnd);
+            root.AddView(cardPerms);
+
+            scroll.AddView(root);
+            return scroll;
+        }
+
+        private DailyPrayerTimes GetTodayTimes(DateTime now)
+        {
+            double lat = AppPrefs.GetLatitude(this);
+            double lng = AppPrefs.GetLongitude(this);
+            double tz = TimeZoneInfo.Local.GetUtcOffset(now).TotalHours;
+            return PrayerTimesCalculator.Calculate(now, lat, lng, tz, AppPrefs.GetCalcMethod(this), AppPrefs.GetAsrSchool(this));
+        }
+
+        private void RefreshAllData()
+        {
+            DateTime now = DateTime.Now;
+            _txtHijriDate.Text = HijriDateHelper.GetFormattedHijriDate(now, AppPrefs.GetHijriOffset(this));
+            _txtGregDate.Text = now.ToString("yyyy/MM/dd • dddd", new CultureInfo("ar-SA"));
+
+            int streak = AppPrefs.GetFajrStreak(this);
+            int best = AppPrefs.GetBestFajrStreak(this);
+            int total = AppPrefs.GetTotalFajrCount(this);
+            _txtStreakBadge.Text = $"🔥 سلسلة الالتزام بالفجر: {streak} يوم متتالي (الأعلى: {best})";
+            _txtStreakSummary.Text = $"• الأيام المتتالية حالياً: {streak} يوم\n• أطول سلسلة التزام: {best} يوم\n• إجمالي مرات إتمام تحدي الفجر: {total} مرة";
+
+            PopulatePrayerRows();
+            UpdateLiveCountdown();
+
+            _txtVolumePct.Text = $"مستوى صوت المنبه الحديدي: {AppPrefs.GetForcedVolumePercent(this)}% (مستقل عن صوت الجهاز)";
+
+            string fUri = AppPrefs.GetDefaultFajrAudioUri(this);
+            _txtFajrAudioStatus.Text = string.IsNullOrEmpty(fUri) ? "لم يتم اختيار ملف آذان فجر خارجي" : $"ملف الفجر: {Android.Net.Uri.Parse(fUri)?.LastPathSegment}";
+
+            string oUri = AppPrefs.GetDefaultOtherAudioUri(this);
+            _txtOtherAudioStatus.Text = string.IsNullOrEmpty(oUri) ? "لم يتم اختيار ملف آذان عام خارجي" : $"الملف العام: {Android.Net.Uri.Parse(oUri)?.LastPathSegment}";
+
+            _txtQrStatus.Text = $"رمز QR المسجّل حالياً: {AppPrefs.GetSavedQrCode(this)}";
+
+            double lat = AppPrefs.GetLatitude(this);
+            double lng = AppPrefs.GetLongitude(this);
+            double qibla = PrayerTimesCalculator.CalculateQiblaBearing(lat, lng);
+            _txtCoordsInfo.Text = $"خط العرض: {lat:F4} | خط الطول: {lng:F4}";
+            _txtQiblaInfo.Text = $"زاوية القبلة من الشمال: {qibla:F1}° • حرّك الهاتف حتى يتحول الإطار للأخضر";
+            _qiblaCompass.UpdateAngles(_currentAzimuth, (float)qibla);
+        }
+
+        private void UpdateLiveCountdown()
+        {
+            DateTime now = DateTime.Now;
+            double lat = AppPrefs.GetLatitude(this);
+            double lng = AppPrefs.GetLongitude(this);
+            double tz = TimeZoneInfo.Local.GetUtcOffset(now).TotalHours;
+            var method = AppPrefs.GetCalcMethod(this);
+            int asr = AppPrefs.GetAsrSchool(this);
+
+            var today = PrayerTimesCalculator.Calculate(now, lat, lng, tz, method, asr);
+            var (nextId, nextTime) = NotificationHelper.FindNextPrayer(today, now, lat, lng, tz, method, asr);
+            TimeSpan rem = nextTime - now;
+            if (rem < TimeSpan.Zero) rem = TimeSpan.Zero;
+
+            _txtNextPrayerName.Text = $"الصلاة القادمة: {PrayerMeta.GetArabicName(nextId)} ({nextTime:hh:mm tt})";
+            _txtNextCountdown.Text = $"{(int)rem.TotalHours:D2}:{rem.Minutes:D2}:{rem.Seconds:D2}";
+        }
+
+        private void RegisterCompassSensors()
+        {
+            if (_accelSensor != null) _sensorManager?.RegisterListener(this, _accelSensor, SensorDelay.Ui);
+            if (_magSensor != null) _sensorManager?.RegisterListener(this, _magSensor, SensorDelay.Ui);
+        }
+
+        private void UnregisterCompassSensors() => _sensorManager?.UnregisterListener(this);
+
+        public void OnAccuracyChanged(Sensor? sensor, SensorStatus accuracy) { }
+
+        public void OnSensorChanged(SensorEvent? e)
+        {
+            if (e?.Values == null || e.Sensor == null) return;
+            if (e.Sensor.Type == SensorType.Accelerometer)
+                _lastGravity = new[] { e.Values[0], e.Values[1], e.Values[2] };
+            else if (e.Sensor.Type == SensorType.MagneticField)
+                _lastGeomagnetic = new[] { e.Values[0], e.Values[1], e.Values[2] };
+
+            if (_lastGravity != null && _lastGeomagnetic != null)
+            {
+                float[] r = new float[9];
+                float[] iMat = new float[9];
+                if (SensorManager.GetRotationMatrix(r, iMat, _lastGravity, _lastGeomagnetic))
+                {
+                    float[] orient = new float[3];
+                    SensorManager.GetOrientation(r, orient);
+                    float deg = (float)(orient[0] * 180.0 / Math.PI);
+                    deg = (deg + 360f) % 360f;
+                    _currentAzimuth = deg;
+
+                    double qibla = PrayerTimesCalculator.CalculateQiblaBearing(AppPrefs.GetLatitude(this), AppPrefs.GetLongitude(this));
+                    _qiblaCompass.UpdateAngles(_currentAzimuth, (float)qibla);
+                }
+            }
+        }
+
+        private void LaunchAudioPicker(int reqCode)
+        {
+            var intent = new Intent(Intent.ActionOpenDocument);
+            intent.AddCategory(Intent.CategoryOpenable);
+            intent.SetType("audio/*");
+            intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantPersistableUriPermission);
+            StartActivityForResult(intent, reqCode);
+        }
+
+        protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+        {
+            base.OnActivityResult(requestCode, resultCode, data);
+            if (resultCode != Result.Ok || data == null) return;
+
+            if ((requestCode == ReqPickFajrAudio || requestCode == ReqPickOtherAudio || requestCode == ReqPickSinglePrayerAudio) && data.Data != null)
+            {
+                var uri = data.Data;
+                try { ContentResolver?.TakePersistableUriPermission(uri, ActivityFlags.GrantReadUriPermission); } catch { }
+
+                if (requestCode == ReqPickFajrAudio)
+                {
+                    AppPrefs.SetDefaultFajrAudioUri(this, uri.ToString()!);
+                    AppPrefs.SetDefaultFajrSoundType(this, 3);
+                }
+                else if (requestCode == ReqPickOtherAudio)
+                {
+                    AppPrefs.SetDefaultOtherAudioUri(this, uri.ToString()!);
+                    AppPrefs.SetDefaultOtherSoundType(this, 3);
+                }
+                else
+                {
+                    AppPrefs.SetPrayerCustomAudioUri(this, _pendingAudioPrayer, uri.ToString()!);
+                    AppPrefs.SetPrayerSoundType(this, _pendingAudioPrayer, 3);
+                }
+                RefreshAllData();
+                Toast.MakeText(this, "تم حفظ ملف الصوت بنجاح!", ToastLength.Short)!.Show();
+            }
+            else if (requestCode == ReqScanSetQr)
+            {
+                string? code = data.GetStringExtra("QR_VALUE");
+                if (!string.IsNullOrEmpty(code))
+                {
+                    AppPrefs.SetSavedQrCode(this, code);
+                    AppPrefs.SetQrChallengeEnabled(this, true);
+                    RefreshAllData();
+                    Toast.MakeText(this, $"تم تسجيل الرمز: {code}", ToastLength.Long)!.Show();
+                }
+            }
+        }
+
+        private void PreviewBuiltIn(int type)
+        {
+            StopPreviewAudio();
+            try
+            {
+                string path = SoundGenerator.EnsureBuiltInAlarmFile(this, type);
+                _previewPlayer = new MediaPlayer();
+                _previewPlayer.SetDataSource(path);
+                _previewPlayer.Prepare();
+                _previewPlayer.Start();
+            }
+            catch { }
+        }
+
+        private void StopPreviewAudio()
+        {
+            try { _previewPlayer?.Stop(); _previewPlayer?.Release(); _previewPlayer = null; } catch { }
+        }
+
+        private void UpdateLocationFromGps()
+        {
+            try
+            {
+                var lm = (LocationManager?)GetSystemService(LocationService);
+                Location? loc = lm?.GetLastKnownLocation(LocationManager.GpsProvider)
+                             ?? lm?.GetLastKnownLocation(LocationManager.NetworkProvider);
+                if (loc != null)
+                {
+                    AppPrefs.SetLatitude(this, loc.Latitude);
+                    AppPrefs.SetLongitude(this, loc.Longitude);
+                    AlarmScheduler.ScheduleAll(this);
+                    RefreshAllData();
+                    Toast.MakeText(this, "تم تحديث الإحداثيات والمواقيت والقبلة!", ToastLength.Short)!.Show();
+                }
+                else
+                {
+                    Toast.MakeText(this, "فعّل GPS في الهاتف ثم اضغط مجدداً.", ToastLength.Short)!.Show();
+                }
+            }
+            catch
+            {
+                Toast.MakeText(this, "يرجى منح صلاحية الموقع أولاً.", ToastLength.Short)!.Show();
+            }
+        }
+
+        private void ShowAzkarDialog()
+        {
+            new AlertDialog.Builder(this)
+                .SetTitle("🌅 أذكار الاستيقاظ والصباح ودعاء الأذان")!
+                .SetMessage(AzkarData.WakeupAndAdhanAzkar)!
+                .SetPositiveButton("إغلاق", (s, e) => { })!
+                .Show();
+        }
+
+        private void OpenBatterySettings()
+        {
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.M)
+            {
+                try
+                {
+                    var i = new Intent(Settings.ActionRequestIgnoreBatteryOptimizations);
+                    i.SetData(Android.Net.Uri.Parse("package:" + PackageName));
+                    StartActivity(i);
+                }
+                catch { }
+            }
+        }
+
+        private void OpenExactAlarmSettings()
+        {
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.S)
+            {
+                try
+                {
+                    var i = new Intent(Settings.ActionRequestScheduleExactAlarm);
+                    i.SetData(Android.Net.Uri.Parse("package:" + PackageName));
+                    StartActivity(i);
+                }
+                catch { }
+            }
+        }
+
+        private void EnsureDndPolicyPermission()
+        {
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.M)
+            {
+                var nm = (NotificationManager?)GetSystemService(NotificationService);
+                if (nm != null && !nm.IsNotificationPolicyAccessGranted)
+                {
+                    try { StartActivity(new Intent(Settings.ActionNotificationPolicyAccessSettings)); } catch { }
+                }
+                else
+                {
+                    Toast.MakeText(this, "صلاحية عدم الإزعاج ممنوحة بالفعل ✅", ToastLength.Short)!.Show();
+                }
+            }
+        }
+
+        private LinearLayout CreateCard(string headerText)
+        {
+            var card = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            card.SetBackgroundColor(Color.ParseColor("#0E2A35"));
+            card.SetPadding(26, 22, 26, 22);
+            var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            lp.SetMargins(0, 0, 0, 22);
+            card.LayoutParameters = lp;
+
+            var header = new TextView(this) { Text = headerText, TextSize = 16 };
+            header.SetTextColor(Color.ParseColor("#38BDF8"));
+            header.SetTypeface(null, TypefaceStyle.Bold);
+            header.SetPadding(0, 0, 0, 14);
+            card.AddView(header);
+            return card;
+        }
+
+        private Switch CreateSwitch(string label, bool initialState, Action<bool> onChanged)
+        {
+            var sw = new Switch(this) { Text = label, Checked = initialState, TextSize = 14 };
+            sw.SetTextColor(Color.White);
+            sw.SetPadding(0, 10, 0, 10);
+            sw.CheckedChange += (s, e) => onChanged(e.IsChecked);
+            return sw;
+        }
+
+        private Button CreateButton(string text, string hexColor)
+        {
+            var btn = new Button(this) { Text = text, TextSize = 14 };
+            btn.SetAllCaps(false);
+            btn.SetTextColor(Color.White);
+            btn.SetBackgroundColor(Color.ParseColor(hexColor));
+            var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            lp.SetMargins(0, 8, 0, 8);
+            btn.LayoutParameters = lp;
+            return btn;
+        }
+    }
+}
