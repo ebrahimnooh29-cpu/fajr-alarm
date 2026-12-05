@@ -383,7 +383,7 @@ namespace FajrIronAlarm
             if (_isIronMode && AppPrefs.IsVolumeButtonsLocked(this))
             {
                 if (keyCode == Keycode.VolumeDown || keyCode == Keycode.VolumeUp ||
-                    keyCode == Keycode.VolumeMute || keyCode == Keycode.HeadsetHook)
+                    keyCode == Keycode.VolumeMute)
                 {
                     Toast.MakeText(this, "🔒 أزرار الصوت مقفلة! أكمل التحدي لإيقاف المنبه.", ToastLength.Short)!.Show();
                     return true;
