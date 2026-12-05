@@ -2,7 +2,9 @@ using System;
 using System.Threading;
 using Android.App;
 using Android.Content;
+using Android.Hardware.Camera2;
 using Android.Media;
+using Android.Media.Audiofx;
 using Android.OS;
 using FajrIronAlarm.Models;
 using FajrIronAlarm.Utils;
@@ -13,18 +15,27 @@ namespace FajrIronAlarm
         Name = "com.yasser.fajrironalarm.AlarmForegroundService",
         Enabled = true,
         Exported = false,
+        DirectBootAware = true,
         ForegroundServiceType = Android.Content.PM.ForegroundService.TypeMediaPlayback)]
     public class AlarmForegroundService : Service
     {
         public const string ActionStopNormal = "com.yasser.fajrironalarm.STOP_NORMAL";
+        public const string ActionPauseFlash = "com.yasser.fajrironalarm.PAUSE_FLASH";
+        public const string ActionResumeFlash = "com.yasser.fajrironalarm.RESUME_FLASH";
         private const int NotificationId = 9999;
 
         private MediaPlayer? _mediaPlayer;
+        private LoudnessEnhancer? _loudnessEnhancer;
         private Vibrator? _vibrator;
         private PowerManager.WakeLock? _wakeLock;
         private Timer? _volumeEnforcerTimer;
         private Timer? _escalationTimer;
+        private Timer? _flashTimer;
         private AudioManager? _audioManager;
+        private CameraManager? _cameraManager;
+        private string? _flashCameraId;
+        private bool _flashState = false;
+        private bool _flashPaused = false;
 
         private PrayerId _prayerId = PrayerId.Fajr;
         private bool _isIronMode = true;
@@ -38,6 +49,8 @@ namespace FajrIronAlarm
             base.OnCreate();
             NotificationHelper.EnsureChannels(this);
             _audioManager = (AudioManager?)GetSystemService(AudioService);
+            _cameraManager = (CameraManager?)GetSystemService(CameraService);
+            _flashCameraId = FindFlashCameraId();
 
             var pm = (PowerManager?)GetSystemService(PowerService);
             _wakeLock = pm?.NewWakeLock(WakeLockFlags.Partial, "FajrIronAlarm::AlarmWakeLock");
@@ -46,11 +59,23 @@ namespace FajrIronAlarm
 
         public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
         {
-            if (intent?.Action == ActionStopNormal && !_isIronMode)
+            string? act = intent?.Action;
+            if (act == ActionStopNormal && !_isIronMode)
             {
                 AppPrefs.SetAlarmCurrentlyRinging(this, false);
                 StopSelf();
                 return StartCommandResult.NotSticky;
+            }
+            if (act == ActionPauseFlash)
+            {
+                _flashPaused = true;
+                SetTorchSafe(false);
+                return StartCommandResult.Sticky;
+            }
+            if (act == ActionResumeFlash)
+            {
+                _flashPaused = false;
+                return StartCommandResult.Sticky;
             }
 
             _prayerId = (PrayerId)(intent?.GetIntExtra("PRAYER_ID", 0) ?? 0);
@@ -85,9 +110,7 @@ namespace FajrIronAlarm
                 var stopIntent = new Intent(this, typeof(AlarmForegroundService));
                 stopIntent.SetAction(ActionStopNormal);
                 var stopPending = PendingIntent.GetService(this, 77, stopIntent, pFlags);
-#pragma warning disable CS0618
                 builder.AddAction(0, "🛑 إيقاف الأذان", stopPending);
-#pragma warning restore CS0618
             }
 
             if (Build.VERSION.SdkInt >= BuildVersionCodes.Q)
@@ -98,12 +121,21 @@ namespace FajrIronAlarm
             StartActivity(ringIntent);
             StartAudioAndVibration();
 
+            // مؤقت فرض الصوت كل 250ms
             _volumeEnforcerTimer?.Dispose();
             if (_isIronMode)
             {
-                _volumeEnforcerTimer = new Timer(_ => EnforceAlarmVolume(), null, 0, 300);
+                _volumeEnforcerTimer = new Timer(_ => EnforceAlarmVolume(), null, 0, 250);
             }
 
+            // مؤقت فلاش الكاميرا المتقطع (Strobe Light)
+            _flashTimer?.Dispose();
+            if (_isIronMode && AppPrefs.IsFlashStrobeEnabled(this) && _flashCameraId != null)
+            {
+                _flashTimer = new Timer(_ => ToggleFlashTick(), null, 0, 350);
+            }
+
+            // مؤقت التصعيد الذكي للصوت
             _escalationTimer?.Dispose();
             if (_isIronMode && AppPrefs.IsAudioEscalationEnabled(this))
             {
@@ -112,6 +144,44 @@ namespace FajrIronAlarm
             }
 
             return _isIronMode ? StartCommandResult.Sticky : StartCommandResult.NotSticky;
+        }
+
+        private string? FindFlashCameraId()
+        {
+            try
+            {
+                if (_cameraManager == null) return null;
+                foreach (var id in _cameraManager.GetCameraIdList())
+                {
+                    var chars = _cameraManager.GetCameraCharacteristics(id);
+                    var hasFlash = (Java.Lang.Boolean?)chars.Get(CameraCharacteristics.FlashInfoAvailable);
+                    var facing = (Java.Lang.Integer?)chars.Get(CameraCharacteristics.LensFacing);
+                    if (hasFlash != null && hasFlash.BooleanValue() &&
+                        facing != null && facing.IntValue() == (int)LensFacing.Back)
+                    {
+                        return id;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private void ToggleFlashTick()
+        {
+            if (_flashPaused || _flashCameraId == null) return;
+            _flashState = !_flashState;
+            SetTorchSafe(_flashState);
+        }
+
+        private void SetTorchSafe(bool enabled)
+        {
+            try
+            {
+                if (_cameraManager != null && _flashCameraId != null)
+                    _cameraManager.SetTorchMode(_flashCameraId, enabled);
+            }
+            catch { }
         }
 
         private void EnforceAlarmVolume()
@@ -139,7 +209,7 @@ namespace FajrIronAlarm
             try
             {
                 EnforceAlarmVolume();
-                PlayResolvedAudio(forceBrutalBell: true);
+                PlayResolvedAudio(forceIronSiren: true);
             }
             catch { }
         }
@@ -147,7 +217,7 @@ namespace FajrIronAlarm
         private void StartAudioAndVibration()
         {
             if (_isIronMode) EnforceAlarmVolume();
-            PlayResolvedAudio(forceBrutalBell: false);
+            PlayResolvedAudio(forceIronSiren: false);
 
             try
             {
@@ -166,20 +236,37 @@ namespace FajrIronAlarm
                 }
                 else
                 {
-#pragma warning disable CS0618
                     _vibrator?.Vibrate(pattern, _isIronMode ? 0 : -1);
-#pragma warning restore CS0618
                 }
             }
             catch { }
         }
 
-        private void PlayResolvedAudio(bool forceBrutalBell)
+        private void ReleaseAudioObjects()
+        {
+            try { _loudnessEnhancer?.Release(); _loudnessEnhancer = null; } catch { }
+            try { _mediaPlayer?.Stop(); _mediaPlayer?.Release(); _mediaPlayer = null; } catch { }
+        }
+
+        private void AttachLoudnessBooster()
+        {
+            if (_mediaPlayer == null) return;
+            if (!AppPrefs.IsLoudnessBoosterEnabled(this) && !_isEscalated) return;
+            try
+            {
+                _loudnessEnhancer = new LoudnessEnhancer(_mediaPlayer.AudioSessionId);
+                // +1000 millibels = +10 dB تضخيم رقمي إضافي فوق مستوى النظام
+                _loudnessEnhancer.SetTargetGain(_isEscalated ? 1200 : 950);
+                _loudnessEnhancer.SetEnabled(true);
+            }
+            catch { }
+        }
+
+        private void PlayResolvedAudio(bool forceIronSiren)
         {
             try
             {
-                _mediaPlayer?.Stop();
-                _mediaPlayer?.Release();
+                ReleaseAudioObjects();
                 _mediaPlayer = new MediaPlayer();
 
                 var attrs = new AudioAttributes.Builder()
@@ -188,9 +275,13 @@ namespace FajrIronAlarm
                     .Build()!;
                 _mediaPlayer.SetAudioAttributes(attrs);
 
-                if (forceBrutalBell)
+                if (forceIronSiren)
                 {
-                    _mediaPlayer.SetDataSource(SoundGenerator.EnsureBuiltInAlarmFile(this, 0));
+                    var sirenUri = SoundGenerator.TryGetBundledRawUri(this, SoundCatalog.IronSirenIndex);
+                    if (sirenUri != null)
+                        _mediaPlayer.SetDataSource(this, sirenUri);
+                    else
+                        _mediaPlayer.SetDataSource(SoundGenerator.EnsureEmergencyBrutalBell(this));
                 }
                 else
                 {
@@ -216,21 +307,29 @@ namespace FajrIronAlarm
                         resolvedUri = AppPrefs.GetDefaultOtherAudioUri(this);
                     }
 
-                    if (resolvedType == 3 && !string.IsNullOrEmpty(resolvedUri))
+                    bool sourceLoaded = false;
+                    if (resolvedType == SoundCatalog.CustomFileIndex && !string.IsNullOrEmpty(resolvedUri))
                     {
                         try
                         {
                             _mediaPlayer.SetDataSource(this, Android.Net.Uri.Parse(resolvedUri)!);
+                            sourceLoaded = true;
                         }
-                        catch
+                        catch { }
+                    }
+                    else if (resolvedType >= 0 && resolvedType < SoundCatalog.BuiltInResourceNames.Length)
+                    {
+                        var bundledUri = SoundGenerator.TryGetBundledRawUri(this, resolvedType);
+                        if (bundledUri != null)
                         {
-                            _mediaPlayer.SetDataSource(SoundGenerator.EnsureBuiltInAlarmFile(this, 0));
+                            _mediaPlayer.SetDataSource(this, bundledUri);
+                            sourceLoaded = true;
                         }
                     }
-                    else
+
+                    if (!sourceLoaded)
                     {
-                        int builtIn = (resolvedType >= 0 && resolvedType <= 2) ? resolvedType : 0;
-                        _mediaPlayer.SetDataSource(SoundGenerator.EnsureBuiltInAlarmFile(this, builtIn));
+                        _mediaPlayer.SetDataSource(SoundGenerator.EnsureEmergencyBrutalBell(this));
                     }
                 }
 
@@ -245,17 +344,20 @@ namespace FajrIronAlarm
                 }
 
                 _mediaPlayer.Prepare();
+                AttachLoudnessBooster();
                 _mediaPlayer.Start();
             }
             catch
             {
                 try
                 {
+                    ReleaseAudioObjects();
                     _mediaPlayer = new MediaPlayer();
                     _mediaPlayer.SetAudioAttributes(new AudioAttributes.Builder().SetUsage(AudioUsageKind.Alarm)!.Build()!);
-                    _mediaPlayer.SetDataSource(SoundGenerator.EnsureBuiltInAlarmFile(this, 0));
+                    _mediaPlayer.SetDataSource(SoundGenerator.EnsureEmergencyBrutalBell(this));
                     _mediaPlayer.Looping = _isIronMode;
                     _mediaPlayer.Prepare();
+                    AttachLoudnessBooster();
                     _mediaPlayer.Start();
                 }
                 catch { }
@@ -279,7 +381,9 @@ namespace FajrIronAlarm
         {
             _volumeEnforcerTimer?.Dispose();
             _escalationTimer?.Dispose();
-            try { _mediaPlayer?.Stop(); _mediaPlayer?.Release(); _mediaPlayer = null; } catch { }
+            _flashTimer?.Dispose();
+            SetTorchSafe(false);
+            ReleaseAudioObjects();
             try { _vibrator?.Cancel(); } catch { }
             try { if (_wakeLock != null && _wakeLock.IsHeld) _wakeLock.Release(); } catch { }
             base.OnDestroy();

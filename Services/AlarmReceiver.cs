@@ -6,7 +6,11 @@ using FajrIronAlarm.Utils;
 
 namespace FajrIronAlarm
 {
-    [BroadcastReceiver(Name = "com.yasser.fajrironalarm.AlarmReceiver", Enabled = true, Exported = true)]
+    [BroadcastReceiver(
+        Name = "com.yasser.fajrironalarm.AlarmReceiver",
+        Enabled = true,
+        Exported = true,
+        DirectBootAware = true)]
     [IntentFilter(new[] {
         Intent.ActionBootCompleted,
         Intent.ActionLockedBootCompleted,

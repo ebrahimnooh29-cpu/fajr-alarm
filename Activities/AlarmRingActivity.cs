@@ -16,6 +16,7 @@ namespace FajrIronAlarm
         Name = "com.yasser.fajrironalarm.AlarmRingActivity",
         Label = "تنبيه الصلاة",
         Exported = true,
+        DirectBootAware = true,
         ExcludeFromRecents = true,
         LaunchMode = Android.Content.PM.LaunchMode.SingleInstance,
         ScreenOrientation = Android.Content.PM.ScreenOrientation.Portrait,
@@ -27,12 +28,16 @@ namespace FajrIronAlarm
         private PrayerId _prayerId = PrayerId.Fajr;
         private bool _isIronMode = true;
         private bool _isWakeupCheck = false;
+        private bool _isDismissedCleanly = false;
+        private bool _isLaunchingQrScanner = false;
 
         private SensorManager? _sensorManager;
         private Sensor? _accelerometer;
+        private Sensor? _stepDetector;
 
         private bool _needMath;
         private bool _needShake;
+        private bool _needSteps;
         private bool _needQr;
 
         private int _mathRemaining;
@@ -42,6 +47,11 @@ namespace FajrIronAlarm
         private int _shakeTarget;
         private long _lastShakeTime;
 
+        private int _stepsCount;
+        private int _stepsTarget;
+        private long _lastFallbackStepTime;
+        private bool _hasHardwareStepDetector = false;
+
         private bool _qrVerified;
 
         private TextView _txtStatus = null!;
@@ -49,6 +59,7 @@ namespace FajrIronAlarm
         private EditText? _edtMathAnswer;
         private Button? _btnSubmitMath;
         private TextView? _txtShakeProgress;
+        private TextView? _txtStepsProgress;
         private Button? _btnScanQr;
         private Button _btnDismiss = null!;
 
@@ -63,12 +74,10 @@ namespace FajrIronAlarm
                 var km = (KeyguardManager?)GetSystemService(KeyguardService);
                 km?.RequestDismissKeyguard(this, null);
             }
-#pragma warning disable CS0618
             Window?.AddFlags(WindowManagerFlags.KeepScreenOn |
                              WindowManagerFlags.DismissKeyguard |
                              WindowManagerFlags.ShowWhenLocked |
                              WindowManagerFlags.TurnScreenOn);
-#pragma warning restore CS0618
 
             _prayerId = (PrayerId)(Intent?.GetIntExtra("PRAYER_ID", 0) ?? 0);
             _isIronMode = Intent?.GetBooleanExtra("IS_IRON", true) ?? true;
@@ -78,16 +87,19 @@ namespace FajrIronAlarm
             {
                 _needMath = AppPrefs.IsMathChallengeEnabled(this);
                 _needShake = AppPrefs.IsShakeChallengeEnabled(this);
+                _needSteps = !_isWakeupCheck && AppPrefs.IsStepsChallengeEnabled(this);
                 _needQr = !_isWakeupCheck && AppPrefs.IsQrChallengeEnabled(this);
 
                 _mathRemaining = _isWakeupCheck ? 1 : AppPrefs.GetMathCount(this);
                 _shakeTarget = _isWakeupCheck ? 15 : AppPrefs.GetShakeTarget(this);
+                _stepsTarget = AppPrefs.GetStepsTarget(this);
                 _qrVerified = !_needQr;
             }
             else
             {
                 _needMath = false;
                 _needShake = false;
+                _needSteps = false;
                 _needQr = false;
                 _qrVerified = true;
             }
@@ -95,7 +107,7 @@ namespace FajrIronAlarm
             BuildRingUi();
 
             if (_needMath) GenerateNextMathProblem();
-            if (_needShake) InitAccelerometer();
+            if (_needShake || _needSteps) InitSensors();
 
             UpdateChallengeState();
         }
@@ -105,7 +117,7 @@ namespace FajrIronAlarm
             var scroll = new ScrollView(this);
             scroll.SetBackgroundColor(Color.ParseColor(_isIronMode ? "#1A0505" : "#071E26"));
 
-            var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var root = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             root.SetPadding(36, 54, 36, 54);
             root.SetGravity(GravityFlags.CenterHorizontal);
 
@@ -140,14 +152,14 @@ namespace FajrIronAlarm
                 Gravity = GravityFlags.Center
             };
             _txtStatus.SetTextColor(Color.ParseColor(_isIronMode ? "#FCA5A5" : "#93C5FD"));
-            _txtStatus.SetPadding(0, 0, 0, 24);
+            _txtStatus.SetPadding(0, 0, 0, 22);
             root.AddView(_txtStatus);
 
             if (_needMath)
             {
-                var mathCard = CreateChallengeBox("🧮 التحدي الأول: حل المسائل الحسابية");
+                var mathCard = CreateChallengeBox("🧮 تحدي الحساب السريع");
 
-                _txtMathQuestion = new TextView(this) { TextSize = 24, Gravity = GravityFlags.Center };
+                _txtMathQuestion = new TextView(this) { TextSize = 26, Gravity = GravityFlags.Center };
                 _txtMathQuestion.SetTextColor(Color.ParseColor("#38BDF8"));
                 _txtMathQuestion.SetTypeface(null, TypefaceStyle.Bold);
                 mathCard.AddView(_txtMathQuestion);
@@ -156,7 +168,7 @@ namespace FajrIronAlarm
                 {
                     Hint = "اكتب الناتج هنا...",
                     InputType = InputTypes.ClassNumber | InputTypes.NumberFlagSigned,
-                    TextSize = 20,
+                    TextSize = 22,
                     Gravity = GravityFlags.Center
                 };
                 _edtMathAnswer.SetTextColor(Color.White);
@@ -174,7 +186,7 @@ namespace FajrIronAlarm
 
             if (_needShake)
             {
-                var shakeCard = CreateChallengeBox("📳 التحدي الثاني: هزّ الهاتف بقوة");
+                var shakeCard = CreateChallengeBox("📳 تحدي هزّ الهاتف بقوة");
                 _txtShakeProgress = new TextView(this) { TextSize = 20, Gravity = GravityFlags.Center };
                 _txtShakeProgress.SetTextColor(Color.ParseColor("#34D399"));
                 _txtShakeProgress.SetTypeface(null, TypefaceStyle.Bold);
@@ -182,14 +194,30 @@ namespace FajrIronAlarm
                 root.AddView(shakeCard);
             }
 
+            if (_needSteps)
+            {
+                var stepsCard = CreateChallengeBox("🚶 تحدي المشي (انهض وامشِ بالهاتف)");
+                _txtStepsProgress = new TextView(this) { TextSize = 20, Gravity = GravityFlags.Center };
+                _txtStepsProgress.SetTextColor(Color.ParseColor("#F59E0B"));
+                _txtStepsProgress.SetTypeface(null, TypefaceStyle.Bold);
+                stepsCard.AddView(_txtStepsProgress);
+                root.AddView(stepsCard);
+            }
+
             if (_needQr)
             {
-                var qrCard = CreateChallengeBox("📷 التحدي الثالث: امسح رمز QR");
+                var qrCard = CreateChallengeBox("📷 تحدي مسح رمز QR");
                 _btnScanQr = new Button(this) { Text = "فتح الكاميرا لمسح الرمز", TextSize = 16 };
                 _btnScanQr.SetBackgroundColor(Color.ParseColor("#6366F1"));
                 _btnScanQr.SetTextColor(Color.White);
                 _btnScanQr.Click += (s, e) =>
                 {
+                    _isLaunchingQrScanner = true;
+                    // إيقاف الفلاش مؤقتاً لإتاحة الكاميرا للماسح
+                    var pauseFlash = new Intent(this, typeof(AlarmForegroundService));
+                    pauseFlash.SetAction(AlarmForegroundService.ActionPauseFlash);
+                    StartService(pauseFlash);
+
                     var intent = new Intent(this, typeof(QrScannerActivity));
                     intent.PutExtra("MODE", "VERIFY");
                     StartActivityForResult(intent, ReqVerifyQr);
@@ -233,11 +261,47 @@ namespace FajrIronAlarm
         private void GenerateNextMathProblem()
         {
             var rnd = new Random();
-            int a = rnd.Next(12, 49);
-            int b = rnd.Next(11, 39);
-            int c = rnd.Next(3, 9);
-            _currentExpectedAnswer = (a + b) * c;
-            if (_txtMathQuestion != null) _txtMathQuestion.Text = $"({a} + {b}) × {c} = ؟  (المتبقي: {_mathRemaining})";
+            var diff = AppPrefs.GetMathDifficulty(this);
+            string expr;
+
+            if (diff == MathDifficulty.Easy)
+            {
+                // سهل جداً: جمع أو طرح بسيط لرقمين
+                if (rnd.Next(2) == 0)
+                {
+                    int a = rnd.Next(11, 45);
+                    int b = rnd.Next(6, 29);
+                    _currentExpectedAnswer = a + b;
+                    expr = $"{a} + {b} = ؟";
+                }
+                else
+                {
+                    int a = rnd.Next(25, 65);
+                    int b = rnd.Next(7, 24);
+                    _currentExpectedAnswer = a - b;
+                    expr = $"{a} - {b} = ؟";
+                }
+            }
+            else if (diff == MathDifficulty.Medium)
+            {
+                // متوسط: ضرب رقمين بسيطين + رقم
+                int a = rnd.Next(4, 10);
+                int b = rnd.Next(3, 9);
+                int c = rnd.Next(5, 25);
+                _currentExpectedAnswer = (a * b) + c;
+                expr = $"({a} × {b}) + {c} = ؟";
+            }
+            else
+            {
+                // صعب: معادلة مركبة
+                int a = rnd.Next(12, 35);
+                int b = rnd.Next(11, 29);
+                int c = rnd.Next(3, 7);
+                _currentExpectedAnswer = (a + b) * c;
+                expr = $"({a} + {b}) × {c} = ؟";
+            }
+
+            if (_txtMathQuestion != null) _txtMathQuestion.Text = $"{expr}  (المتبقي: {_mathRemaining})";
             if (_edtMathAnswer != null) _edtMathAnswer.Text = "";
         }
 
@@ -264,35 +328,84 @@ namespace FajrIronAlarm
             }
         }
 
-        private void InitAccelerometer()
+        private void InitSensors()
         {
             _sensorManager = (SensorManager?)GetSystemService(SensorService);
             _accelerometer = _sensorManager?.GetDefaultSensor(SensorType.Accelerometer);
+            _stepDetector = _sensorManager?.GetDefaultSensor(SensorType.StepDetector);
+
             if (_accelerometer != null)
+            {
                 _sensorManager?.RegisterListener(this, _accelerometer, SensorDelay.Game);
+            }
             else
+            {
                 _needShake = false;
+            }
+
+            if (_needSteps)
+            {
+                if (_stepDetector != null)
+                {
+                    _hasHardwareStepDetector = true;
+                    _sensorManager?.RegisterListener(this, _stepDetector, SensorDelay.Normal);
+                }
+                else if (_accelerometer == null)
+                {
+                    _needSteps = false;
+                }
+            }
         }
 
         public void OnAccuracyChanged(Sensor? sensor, SensorStatus accuracy) { }
 
         public void OnSensorChanged(SensorEvent? e)
         {
-            if (!_needShake || e?.Values == null || e.Values.Count < 3) return;
-            double g = Math.Sqrt(e.Values[0] * e.Values[0] + e.Values[1] * e.Values[1] + e.Values[2] * e.Values[2]) / SensorManager.GravityEarth;
-            if (g > 2.2)
+            if (e?.Values == null || e.Sensor == null) return;
+
+            if (e.Sensor.Type == SensorType.StepDetector && _needSteps)
             {
+                _stepsCount++;
+                if (_stepsCount >= _stepsTarget)
+                {
+                    _needSteps = false;
+                    if (_stepDetector != null) _sensorManager?.UnregisterListener(this, _stepDetector);
+                }
+                RunOnUiThread(UpdateChallengeState);
+                return;
+            }
+
+            if (e.Sensor.Type == SensorType.Accelerometer && e.Values.Count >= 3)
+            {
+                double g = Math.Sqrt(e.Values[0] * e.Values[0] + e.Values[1] * e.Values[1] + e.Values[2] * e.Values[2]) / SensorManager.GravityEarth;
                 long now = Java.Lang.JavaSystem.CurrentTimeMillis();
-                if (now - _lastShakeTime > 220)
+
+                if (_needShake && g > 2.2 && (now - _lastShakeTime > 220))
                 {
                     _lastShakeTime = now;
                     _shakeCount++;
                     if (_shakeCount >= _shakeTarget)
                     {
                         _needShake = false;
-                        _sensorManager?.UnregisterListener(this);
                     }
                     RunOnUiThread(UpdateChallengeState);
+                }
+
+                // احتياطي لعدّاد الخطوات إذا لم يدعم الجهاز حساس StepDetector
+                if (_needSteps && !_hasHardwareStepDetector && g > 1.32 && g < 2.15 && (now - _lastFallbackStepTime > 420))
+                {
+                    _lastFallbackStepTime = now;
+                    _stepsCount++;
+                    if (_stepsCount >= _stepsTarget)
+                    {
+                        _needSteps = false;
+                    }
+                    RunOnUiThread(UpdateChallengeState);
+                }
+
+                if (!_needShake && (!_needSteps || _hasHardwareStepDetector) && _accelerometer != null)
+                {
+                    _sensorManager?.UnregisterListener(this, _accelerometer);
                 }
             }
         }
@@ -302,13 +415,16 @@ namespace FajrIronAlarm
             if (_txtShakeProgress != null)
                 _txtShakeProgress.Text = _needShake ? $"الهزّات المنجزة: {_shakeCount} / {_shakeTarget}" : "✅ تم اجتياز تحدي الهزّ!";
 
+            if (_txtStepsProgress != null)
+                _txtStepsProgress.Text = _needSteps ? $"الخطوات المنجزة: {_stepsCount} / {_stepsTarget}" : "✅ تم اجتياز تحدي المشي!";
+
             if (_btnScanQr != null && _qrVerified)
             {
                 _btnScanQr.Text = "✅ تم مسح رمز QR بنجاح!";
                 _btnScanQr.Enabled = false;
             }
 
-            bool allDone = !_needMath && !_needShake && _qrVerified;
+            bool allDone = !_needMath && !_needShake && !_needSteps && _qrVerified;
             if (allDone)
             {
                 _txtStatus.Text = _isIronMode
@@ -320,12 +436,13 @@ namespace FajrIronAlarm
             }
             else
             {
-                _txtStatus.Text = "🔒 أزرار الصوت مقفلة! أكمل التحديات لإيقاف المنبه.";
+                _txtStatus.Text = "🔒 أزرار الصوت وقائمة الإغلاق مقفلة! أكمل التحديات (لا توجد غفوة).";
             }
         }
 
         private void StopAlarmCompletely()
         {
+            _isDismissedCleanly = true;
             AppPrefs.SetAlarmCurrentlyRinging(this, false);
             StopService(new Intent(this, typeof(AlarmForegroundService)));
 
@@ -360,20 +477,66 @@ namespace FajrIronAlarm
             }
         }
 
+        // الحماية ضد إيقاف تشغيل الهاتف أو سحب ستارة الإشعارات أثناء الرنين
+        public override void OnWindowFocusChanged(bool hasFocus)
+        {
+            base.OnWindowFocusChanged(hasFocus);
+            if (!hasFocus && _isIronMode && !_isDismissedCleanly && !_isLaunchingQrScanner && AppPrefs.IsAntiPowerOffEnabled(this))
+            {
+                try
+                {
+                    // محاولة إغلاق نافذة إيقاف التشغيل / الحوارات النظامية
+                    SendBroadcast(new Intent(Intent.ActionCloseSystemDialogs));
+                }
+                catch { }
+
+                BringAlarmBackToFront();
+            }
+        }
+
+        // منع الخروج عبر زر Home أو التطبيقات الحديثة قبل إتمام التحدي
+        protected override void OnUserLeaveHint()
+        {
+            base.OnUserLeaveHint();
+            if (_isIronMode && !_isDismissedCleanly && !_isLaunchingQrScanner && AppPrefs.IsAntiPowerOffEnabled(this))
+            {
+                BringAlarmBackToFront();
+            }
+        }
+
+        private void BringAlarmBackToFront()
+        {
+            try
+            {
+                var i = new Intent(this, typeof(AlarmRingActivity));
+                i.AddFlags(ActivityFlags.ReorderToFront | ActivityFlags.NewTask | ActivityFlags.SingleTop);
+                StartActivity(i);
+            }
+            catch { }
+        }
+
         protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
         {
             base.OnActivityResult(requestCode, resultCode, data);
-            if (requestCode == ReqVerifyQr && resultCode == Result.Ok && data != null)
+            if (requestCode == ReqVerifyQr)
             {
-                string? scanned = data.GetStringExtra("QR_VALUE");
-                if (!string.IsNullOrEmpty(scanned) && scanned == AppPrefs.GetSavedQrCode(this))
+                _isLaunchingQrScanner = false;
+                var resumeFlash = new Intent(this, typeof(AlarmForegroundService));
+                resumeFlash.SetAction(AlarmForegroundService.ActionResumeFlash);
+                StartService(resumeFlash);
+
+                if (resultCode == Result.Ok && data != null)
                 {
-                    _qrVerified = true;
-                    UpdateChallengeState();
-                }
-                else
-                {
-                    Toast.MakeText(this, "رمز QR غير مطابق للرمز المحفوظ!", ToastLength.Long)!.Show();
+                    string? scanned = data.GetStringExtra("QR_VALUE");
+                    if (!string.IsNullOrEmpty(scanned) && scanned == AppPrefs.GetSavedQrCode(this))
+                    {
+                        _qrVerified = true;
+                        UpdateChallengeState();
+                    }
+                    else
+                    {
+                        Toast.MakeText(this, "رمز QR غير مطابق للرمز المحفوظ!", ToastLength.Long)!.Show();
+                    }
                 }
             }
         }
@@ -382,14 +545,13 @@ namespace FajrIronAlarm
         {
             if (_isIronMode && AppPrefs.IsVolumeButtonsLocked(this))
             {
-                if (keyCode == Keycode.VolumeDown || keyCode == Keycode.VolumeUp ||
-                    keyCode == Keycode.VolumeMute)
+                if (keyCode == Keycode.VolumeDown || keyCode == Keycode.VolumeUp || keyCode == Keycode.VolumeMute)
                 {
                     Toast.MakeText(this, "🔒 أزرار الصوت مقفلة! أكمل التحدي لإيقاف المنبه.", ToastLength.Short)!.Show();
                     return true;
                 }
             }
-            if (_isIronMode && keyCode == Keycode.Back) return true;
+            if (_isIronMode && (keyCode == Keycode.Back || keyCode == Keycode.Power)) return true;
             return base.OnKeyDown(keyCode, e);
         }
 
@@ -411,7 +573,7 @@ namespace FajrIronAlarm
 
         private LinearLayout CreateChallengeBox(string titleText)
         {
-            var box = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var box = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             box.SetBackgroundColor(Color.ParseColor(_isIronMode ? "#2D0A0A" : "#0F313D"));
             box.SetPadding(24, 20, 24, 20);
             var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);

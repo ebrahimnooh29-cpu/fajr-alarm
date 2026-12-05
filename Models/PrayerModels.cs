@@ -29,6 +29,39 @@ namespace FajrIronAlarm.Models
         Karachi = 3
     }
 
+    public enum MathDifficulty
+    {
+        Easy = 0,     // جمع وطرح بسيط لرقمين (مثال: 18 + 14)
+        Medium = 1,   // جمع/طرح أكبر أو ضرب بسيط (مثال: 7 × 8 + 9)
+        Hard = 2      // معادلة مركبة (مثال: (14 + 12) × 4)
+    }
+
+    public static class SoundCatalog
+    {
+        // 5 نماذج مدمجة ومضخّمة الصوت + خيار ملف مخصص من الهاتف (رقم 5)
+        public static readonly string[] BuiltInResourceNames =
+        {
+            "sound_qum_ya_akhi",     // 0: قم يا أخي الحماسي
+            "sound_fajr_makkah",     // 1: أذان الفجر المكي
+            "sound_makkah_mulla",    // 2: أذان الحرم المكي (علي ملا)
+            "sound_alafasy",         // 3: أذان الشيخ مشاري العفاسي
+            "sound_iron_siren"       // 4: الجرس الحديدي + صفارة الطوارئ
+        };
+
+        public static readonly string[] SoundLabels =
+        {
+            "📢 منبه «قم يا أخي» الحماسي (مدمج • عالٍ)",
+            "🌅 أذان الفجر المكي — هاشم السقاف (مدمج • عالٍ)",
+            "🕋 أذان الحرم المكي — علي ملا (مدمج • عالٍ)",
+            "🎙️ أذان الشيخ مشاري العفاسي (مدمج • عالٍ)",
+            "🚨 الجرس الحديدي العنيف + صفارة الطوارئ (مدمج)",
+            "📂 ملف صوتي مخصص (MP3 من ذاكرة الهاتف)"
+        };
+
+        public const int CustomFileIndex = 5;
+        public const int IronSirenIndex = 4;
+    }
+
     public class DailyPrayerTimes
     {
         public DateTime Fajr { get; set; }

@@ -9,6 +9,7 @@ using Android.Graphics;
 using Android.Hardware;
 using Android.Locations;
 using Android.Media;
+using Android.Media.Audiofx;
 using Android.OS;
 using Android.Provider;
 using Android.Views;
@@ -51,6 +52,7 @@ namespace FajrIronAlarm
         private TextView _txtFajrAudioStatus = null!;
         private TextView _txtOtherAudioStatus = null!;
         private MediaPlayer? _previewPlayer;
+        private LoudnessEnhancer? _previewBooster;
 
         private TextView _txtQrStatus = null!;
         private TextView _txtStreakSummary = null!;
@@ -118,6 +120,10 @@ namespace FajrIronAlarm
                     Manifest.Permission.AccessFineLocation,
                     Manifest.Permission.AccessCoarseLocation
                 };
+                if (Build.VERSION.SdkInt >= BuildVersionCodes.Q)
+                {
+                    perms.Add(Manifest.Permission.ActivityRecognition);
+                }
                 if (Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu)
                 {
                     perms.Add(Manifest.Permission.PostNotifications);
@@ -194,6 +200,7 @@ namespace FajrIronAlarm
             else UnregisterCompassSensors();
         }
 
+        // ==================== تبويب 1: المواقيت والصلوات الخمس ====================
         private View BuildTabPrayers()
         {
             var scroll = new ScrollView(this);
@@ -237,7 +244,7 @@ namespace FajrIronAlarm
 
             var hint = new TextView(this)
             {
-                Text = "اضغط على أي صلاة لتخصيص نمط التنبيه (حديدي / آذان / إشعار صامت / معطّل) والإقامة والتمهيد:",
+                Text = "اضغط على أي صلاة لتخصيص نمط التنبيه (حديدي / آذان / إشعار صامت / معطّل) والنغمة والإقامة:",
                 TextSize = 12
             };
             hint.SetTextColor(Color.ParseColor("#CBD5E1"));
@@ -247,11 +254,11 @@ namespace FajrIronAlarm
             _prayerListContainer = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             root.AddView(_prayerListContainer);
 
-            var btnAzkar = CreateButton("🌅 قراءة أذكار الاستيقاظ والصباح ودعاء الأذان", "#0F766E");
+            var btnAzkar = CreateButton("🌅 أذكار الاستيقاظ والصباح ودعاء الأذان", "#0F766E");
             btnAzkar.Click += (s, e) => ShowAzkarDialog();
             root.AddView(btnAzkar);
 
-            var btnTestIron = CreateButton("🔥 تجربة المنبه الحديدي الآن (تجاوز الصمت + التحديات)", "#DC2626");
+            var btnTestIron = CreateButton("🔥 تجربة المنبه الحديدي الآن (الصوت المضخّم + الفلاش + التحديات)", "#DC2626");
             btnTestIron.Click += (s, e) => AlarmReceiver.StartAlarmService(this, PrayerId.Fajr, isIronMode: true, isWakeupCheck: false);
             root.AddView(btnTestIron);
 
@@ -438,16 +445,13 @@ namespace FajrIronAlarm
             lblSound.SetTypeface(null, TypefaceStyle.Bold);
             box.AddView(lblSound);
 
+            var soundChoices = new List<string> { "الإعداد العام للتطبيق" };
+            soundChoices.AddRange(SoundCatalog.SoundLabels);
+
             var spSound = new Spinner(this);
-            string[] soundChoices = {
-                "الإعداد العام للتطبيق",
-                "🔔 جرس حديدي مزدوج (مدمج)",
-                "🚨 صفارة إنذار عسكرية (مدمج)",
-                "⚡ نبض طوارئ حاد (مدمج)",
-                "📂 ملف MP3 مخصص لهذه الصلاة"
-            };
             spSound.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerDropDownItem, soundChoices);
-            spSound.SetSelection(AppPrefs.GetPrayerSoundType(this, pid) + 1);
+            int curS = AppPrefs.GetPrayerSoundType(this, pid);
+            spSound.SetSelection(Math.Clamp(curS + 1, 0, soundChoices.Count - 1));
             box.AddView(spSound);
 
             var btnPickSingle = new Button(this) { Text = "📂 اختيار ملف MP3 خاص بهذه الصلاة من الهاتف" };
@@ -490,13 +494,14 @@ namespace FajrIronAlarm
                 .Show();
         }
 
+        // ==================== تبويب 2: الصوتيات الـ 5 المدمجة والتضخيم ====================
         private View BuildTabAudio()
         {
             var scroll = new ScrollView(this);
             var root = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             root.SetPadding(28, 36, 28, 36);
 
-            var cardVol = CreateCard("🔊 التحكم المستقل بالصوت والأزرار");
+            var cardVol = CreateCard("🔊 قوة الصوت والتضخيم الرقمي وقفل الأزرار");
 
             _txtVolumePct = new TextView(this) { TextSize = 15 };
             _txtVolumePct.SetTextColor(Color.ParseColor("#FBBF24"));
@@ -512,16 +517,17 @@ namespace FajrIronAlarm
             };
             cardVol.AddView(seekVol);
 
+            cardVol.AddView(CreateSwitch("تفعيل مضخّم الصوت الرقمي (+40% Loudness Booster)", AppPrefs.IsLoudnessBoosterEnabled(this), v => AppPrefs.SetLoudnessBoosterEnabled(this, v)));
             cardVol.AddView(CreateSwitch("قفل أزرار رفع وخفض الصوت أثناء الرنين الحديدي", AppPrefs.IsVolumeButtonsLocked(this), v => AppPrefs.SetVolumeButtonsLocked(this, v)));
-            cardVol.AddView(CreateSwitch("التصعيد الذكي (يبدأ بالآذان ثم يتحول لجرس حديدي 100% بعد 45 ثانية)", AppPrefs.IsAudioEscalationEnabled(this), v => AppPrefs.SetAudioEscalationEnabled(this, v)));
+            cardVol.AddView(CreateSwitch("التصعيد الذكي (يبدأ بالصوت المختار ثم يتحول للجرس الحديدي 100% بعد 45 ثانية)", AppPrefs.IsAudioEscalationEnabled(this), v => AppPrefs.SetAudioEscalationEnabled(this, v)));
             root.AddView(cardVol);
 
-            var cardFajrSound = CreateCard("🕌 نغمة صلاة الفجر (والمنبه اليدوي)");
+            // نغمة الفجر الافتراضية (5 نماذج مدمجة + ملف خارجي)
+            var cardFajrSound = CreateCard("🕌 صوت صلاة الفجر والمنبه اليدوي (مكتفٍ ذاتياً)");
             var rgFajr = new RadioGroup(this);
-            string[] opts = { "🔔 جرس حديدي مزدوج عنيف", "🚨 صفارة إنذار عسكرية", "⚡ نبض ترددي حاد للطوارئ", "🕌 ملف آذان الفجر (MP3 من الهاتف)" };
-            for (int i = 0; i < opts.Length; i++)
+            for (int i = 0; i < SoundCatalog.SoundLabels.Length; i++)
             {
-                var rb = new RadioButton(this) { Text = opts[i], Id = 600 + i, TextSize = 14 };
+                var rb = new RadioButton(this) { Text = SoundCatalog.SoundLabels[i], Id = 600 + i, TextSize = 13 };
                 rb.SetTextColor(Color.ParseColor("#E2E8F0"));
                 rgFajr.AddView(rb);
                 if (AppPrefs.GetDefaultFajrSoundType(this) == i) rb.Checked = true;
@@ -529,7 +535,7 @@ namespace FajrIronAlarm
             rgFajr.CheckedChange += (s, e) =>
             {
                 int idx = e.CheckedId - 600;
-                if (idx >= 0 && idx <= 3) AppPrefs.SetDefaultFajrSoundType(this, idx);
+                if (idx >= 0 && idx < SoundCatalog.SoundLabels.Length) AppPrefs.SetDefaultFajrSoundType(this, idx);
             };
             cardFajrSound.AddView(rgFajr);
 
@@ -537,17 +543,17 @@ namespace FajrIronAlarm
             _txtFajrAudioStatus.SetTextColor(Color.ParseColor("#94A3B8"));
             cardFajrSound.AddView(_txtFajrAudioStatus);
 
-            var btnPickFajr = CreateButton("📂 اختيار ملف آذان الفجر من الهاتف", "#0F766E");
+            var btnPickFajr = CreateButton("📂 اختيار ملف MP3 إضافي للفجر من الهاتف", "#0F766E");
             btnPickFajr.Click += (s, e) => LaunchAudioPicker(ReqPickFajrAudio);
             cardFajrSound.AddView(btnPickFajr);
             root.AddView(cardFajrSound);
 
-            var cardOtherSound = CreateCard("🕌 نغمة بقية الصلوات (الظهر، العصر، المغرب، العشاء)");
+            // نغمة بقية الصلوات
+            var cardOtherSound = CreateCard("🕌 صوت بقية الصلوات (الظهر، العصر، المغرب، العشاء)");
             var rgOther = new RadioGroup(this);
-            string[] optsOther = { "🔔 جرس حديدي مدمج", "🚨 صفارة إنذار مدمجة", "⚡ نبض طوارئ مدمج", "🕌 ملف آذان عام (MP3 من الهاتف)" };
-            for (int i = 0; i < optsOther.Length; i++)
+            for (int i = 0; i < SoundCatalog.SoundLabels.Length; i++)
             {
-                var rb = new RadioButton(this) { Text = optsOther[i], Id = 700 + i, TextSize = 14 };
+                var rb = new RadioButton(this) { Text = SoundCatalog.SoundLabels[i], Id = 700 + i, TextSize = 13 };
                 rb.SetTextColor(Color.ParseColor("#E2E8F0"));
                 rgOther.AddView(rb);
                 if (AppPrefs.GetDefaultOtherSoundType(this) == i) rb.Checked = true;
@@ -555,7 +561,7 @@ namespace FajrIronAlarm
             rgOther.CheckedChange += (s, e) =>
             {
                 int idx = e.CheckedId - 700;
-                if (idx >= 0 && idx <= 3) AppPrefs.SetDefaultOtherSoundType(this, idx);
+                if (idx >= 0 && idx < SoundCatalog.SoundLabels.Length) AppPrefs.SetDefaultOtherSoundType(this, idx);
             };
             cardOtherSound.AddView(rgOther);
 
@@ -563,23 +569,21 @@ namespace FajrIronAlarm
             _txtOtherAudioStatus.SetTextColor(Color.ParseColor("#94A3B8"));
             cardOtherSound.AddView(_txtOtherAudioStatus);
 
-            var btnPickOther = CreateButton("📂 اختيار ملف آذان لبقية الصلوات", "#1E3A8A");
+            var btnPickOther = CreateButton("📂 اختيار ملف MP3 إضافي لبقية الصلوات", "#1E3A8A");
             btnPickOther.Click += (s, e) => LaunchAudioPicker(ReqPickOtherAudio);
             cardOtherSound.AddView(btnPickOther);
             root.AddView(cardOtherSound);
 
-            var cardPreview = CreateCard("🎧 معاينة سريعة للأصوات المدمجة");
-            var btnP0 = CreateButton("▶️ سماع الجرس الحديدي العنيف", "#B45309");
-            btnP0.Click += (s, e) => PreviewBuiltIn(0);
-            cardPreview.AddView(btnP0);
-
-            var btnP1 = CreateButton("▶️ سماع صفارة الإنذار العسكرية", "#991B1B");
-            btnP1.Click += (s, e) => PreviewBuiltIn(1);
-            cardPreview.AddView(btnP1);
-
-            var btnP2 = CreateButton("▶️ سماع النبض الترددي الحاد", "#7C2D12");
-            btnP2.Click += (s, e) => PreviewBuiltIn(2);
-            cardPreview.AddView(btnP2);
+            // معاينة النماذج الـ 5 المدمجة
+            var cardPreview = CreateCard("🎧 معاينة فورية للنماذج الصوتية الـ 5 المدمجة");
+            string[] previewColors = { "#B45309", "#0F766E", "#1D4ED8", "#6D28D9", "#991B1B" };
+            for (int i = 0; i < SoundCatalog.BuiltInResourceNames.Length; i++)
+            {
+                int modelIdx = i;
+                var btnP = CreateButton("▶️ " + SoundCatalog.SoundLabels[i], previewColors[i]);
+                btnP.Click += (s, e) => PreviewBuiltInModel(modelIdx);
+                cardPreview.AddView(btnP);
+            }
 
             var btnStopP = CreateButton("⏹️ إيقاف المعاينة", "#374151");
             btnStopP.Click += (s, e) => StopPreviewAudio();
@@ -590,6 +594,7 @@ namespace FajrIronAlarm
             return scroll;
         }
 
+        // ==================== تبويب 3: التحديات والحماية والإحصائيات ====================
         private View BuildTabChallenges()
         {
             var scroll = new ScrollView(this);
@@ -602,9 +607,30 @@ namespace FajrIronAlarm
             cardStreak.AddView(_txtStreakSummary);
             root.AddView(cardStreak);
 
-            var cardCh = CreateCard("🛡️ تحديات إيقاف المنبه الحديدي");
+            var cardCh = CreateCard("🛡️ تحديات إيقاف المنبه الحديدي (بدون غفوة)");
             cardCh.AddView(CreateSwitch("تحدي المسائل الحسابية (3 مسائل)", AppPrefs.IsMathChallengeEnabled(this), v => AppPrefs.SetMathChallengeEnabled(this, v)));
-            cardCh.AddView(CreateSwitch("تحدي هزّ الهاتف بقوة (35 هزّة)", AppPrefs.IsShakeChallengeEnabled(this), v => AppPrefs.SetShakeChallengeEnabled(this, v)));
+
+            var lblDiff = new TextView(this) { Text = "مستوى صعوبة المسائل الحسابية:", TextSize = 13 };
+            lblDiff.SetTextColor(Color.ParseColor("#CBD5E1"));
+            cardCh.AddView(lblDiff);
+
+            var spDiff = new Spinner(this);
+            spDiff.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerDropDownItem,
+                new[] {
+                    "سهل جداً — جمع أو طرح بسيط (مثال: 18 + 14)",
+                    "متوسط — ضرب بسيط + جمع (مثال: 7 × 8 + 12)",
+                    "صعب — معادلة مركبة (مثال: (14 + 12) × 4)"
+                });
+            spDiff.SetSelection((int)AppPrefs.GetMathDifficulty(this));
+            spDiff.ItemSelected += (s, e) =>
+            {
+                if ((int)AppPrefs.GetMathDifficulty(this) != e.Position)
+                    AppPrefs.SetMathDifficulty(this, (MathDifficulty)e.Position);
+            };
+            cardCh.AddView(spDiff);
+
+            cardCh.AddView(CreateSwitch("تحدي هزّ الهاتف بقوة (30 هزّة)", AppPrefs.IsShakeChallengeEnabled(this), v => AppPrefs.SetShakeChallengeEnabled(this, v)));
+            cardCh.AddView(CreateSwitch("تحدي المشي بالهاتف (20 خطوة فعلية)", AppPrefs.IsStepsChallengeEnabled(this), v => AppPrefs.SetStepsChallengeEnabled(this, v)));
             cardCh.AddView(CreateSwitch("تحدي مسح رمز QR (خارج الغرفة)", AppPrefs.IsQrChallengeEnabled(this), v => AppPrefs.SetQrChallengeEnabled(this, v)));
 
             _txtQrStatus = new TextView(this) { TextSize = 12 };
@@ -619,13 +645,17 @@ namespace FajrIronAlarm
                 StartActivityForResult(i, ReqScanSetQr);
             };
             cardCh.AddView(btnRegQr);
-
-            cardCh.AddView(CreateSwitch("فحص الاستيقاظ بعد 5 دقائق", AppPrefs.IsWakeupCheckEnabled(this), v => AppPrefs.SetWakeupCheckEnabled(this, v)));
-            cardCh.AddView(CreateSwitch("حماية ضد الإغلاق القسري من الخلفية", AppPrefs.IsAntiKillEnabled(this), v => AppPrefs.SetAntiKillEnabled(this, v)));
             root.AddView(cardCh);
 
+            var cardShield = CreateCard("🔒 الحماية القصوى ضد التلاعب والإطفاء");
+            cardShield.AddView(CreateSwitch("تشغيل فلاش الكاميرا المتقطع (Strobe Light) مع الرنين", AppPrefs.IsFlashStrobeEnabled(this), v => AppPrefs.SetFlashStrobeEnabled(this, v)));
+            cardShield.AddView(CreateSwitch("حجب قائمة إيقاف التشغيل والعودة الفورية + استئناف بعد إعادة التشغيل", AppPrefs.IsAntiPowerOffEnabled(this), v => AppPrefs.SetAntiPowerOffEnabled(this, v)));
+            cardShield.AddView(CreateSwitch("فحص الاستيقاظ بعد 5 دقائق (يعيد الرنين إذا عدت للنوم)", AppPrefs.IsWakeupCheckEnabled(this), v => AppPrefs.SetWakeupCheckEnabled(this, v)));
+            cardShield.AddView(CreateSwitch("حماية ضد الإغلاق القسري من الخلفية", AppPrefs.IsAntiKillEnabled(this), v => AppPrefs.SetAntiKillEnabled(this, v)));
+            root.AddView(cardShield);
+
             var cardExtras = CreateCard("✨ ميزات إضافية ذكية");
-            cardExtras.AddView(CreateSwitch("إظهار إشعار ثابت في الشريط العلوي للصلاة القادمة والتاريخ الهجري", AppPrefs.IsPersistentNotifEnabled(this), v =>
+            cardExtras.AddView(CreateSwitch("إشعار ثابت في الشريط العلوي للصلاة القادمة والتاريخ الهجري", AppPrefs.IsPersistentNotifEnabled(this), v =>
             {
                 AppPrefs.SetPersistentNotifEnabled(this, v);
                 NotificationHelper.UpdatePersistentNotification(this);
@@ -645,6 +675,7 @@ namespace FajrIronAlarm
             return scroll;
         }
 
+        // ==================== تبويب 4: بوصلة القبلة والموقع والإعدادات ====================
         private View BuildTabQiblaSettings()
         {
             var scroll = new ScrollView(this);
@@ -753,6 +784,7 @@ namespace FajrIronAlarm
             return scroll;
         }
 
+        // ==================== تحديث البيانات والعد التنازلي ====================
         private DailyPrayerTimes GetTodayTimes(DateTime now)
         {
             double lat = AppPrefs.GetLatitude(this);
@@ -779,10 +811,10 @@ namespace FajrIronAlarm
             _txtVolumePct.Text = $"مستوى صوت المنبه الحديدي: {AppPrefs.GetForcedVolumePercent(this)}% (مستقل عن صوت الجهاز)";
 
             string fUri = AppPrefs.GetDefaultFajrAudioUri(this);
-            _txtFajrAudioStatus.Text = string.IsNullOrEmpty(fUri) ? "لم يتم اختيار ملف آذان فجر خارجي" : $"ملف الفجر: {Android.Net.Uri.Parse(fUri)?.LastPathSegment}";
+            _txtFajrAudioStatus.Text = string.IsNullOrEmpty(fUri) ? "الأصوات الـ 5 مدمجة وجاهزة بدون إنترنت" : $"ملف إضافي للفجر: {Android.Net.Uri.Parse(fUri)?.LastPathSegment}";
 
             string oUri = AppPrefs.GetDefaultOtherAudioUri(this);
-            _txtOtherAudioStatus.Text = string.IsNullOrEmpty(oUri) ? "لم يتم اختيار ملف آذان عام خارجي" : $"الملف العام: {Android.Net.Uri.Parse(oUri)?.LastPathSegment}";
+            _txtOtherAudioStatus.Text = string.IsNullOrEmpty(oUri) ? "الأصوات الـ 5 مدمجة وجاهزة بدون إنترنت" : $"ملف إضافي للصلوات: {Android.Net.Uri.Parse(oUri)?.LastPathSegment}";
 
             _txtQrStatus.Text = $"رمز QR المسجّل حالياً: {AppPrefs.GetSavedQrCode(this)}";
 
@@ -812,6 +844,7 @@ namespace FajrIronAlarm
             _txtNextCountdown.Text = $"{(int)rem.TotalHours:D2}:{rem.Minutes:D2}:{rem.Seconds:D2}";
         }
 
+        // ==================== حساسات بوصلة القبلة ====================
         private void RegisterCompassSensors()
         {
             if (_accelSensor != null) _sensorManager?.RegisterListener(this, _accelSensor, SensorDelay.Ui);
@@ -848,6 +881,7 @@ namespace FajrIronAlarm
             }
         }
 
+        // ==================== المعاينة والأدوات ====================
         private void LaunchAudioPicker(int reqCode)
         {
             var intent = new Intent(Intent.ActionOpenDocument);
@@ -870,17 +904,17 @@ namespace FajrIronAlarm
                 if (requestCode == ReqPickFajrAudio)
                 {
                     AppPrefs.SetDefaultFajrAudioUri(this, uri.ToString()!);
-                    AppPrefs.SetDefaultFajrSoundType(this, 3);
+                    AppPrefs.SetDefaultFajrSoundType(this, SoundCatalog.CustomFileIndex);
                 }
                 else if (requestCode == ReqPickOtherAudio)
                 {
                     AppPrefs.SetDefaultOtherAudioUri(this, uri.ToString()!);
-                    AppPrefs.SetDefaultOtherSoundType(this, 3);
+                    AppPrefs.SetDefaultOtherSoundType(this, SoundCatalog.CustomFileIndex);
                 }
                 else
                 {
                     AppPrefs.SetPrayerCustomAudioUri(this, _pendingAudioPrayer, uri.ToString()!);
-                    AppPrefs.SetPrayerSoundType(this, _pendingAudioPrayer, 3);
+                    AppPrefs.SetPrayerSoundType(this, _pendingAudioPrayer, SoundCatalog.CustomFileIndex);
                 }
                 RefreshAllData();
                 Toast.MakeText(this, "تم حفظ ملف الصوت بنجاح!", ToastLength.Short)!.Show();
@@ -898,15 +932,29 @@ namespace FajrIronAlarm
             }
         }
 
-        private void PreviewBuiltIn(int type)
+        private void PreviewBuiltInModel(int modelIdx)
         {
             StopPreviewAudio();
             try
             {
-                string path = SoundGenerator.EnsureBuiltInAlarmFile(this, type);
                 _previewPlayer = new MediaPlayer();
-                _previewPlayer.SetDataSource(path);
+                var uri = SoundGenerator.TryGetBundledRawUri(this, modelIdx);
+                if (uri != null)
+                    _previewPlayer.SetDataSource(this, uri);
+                else
+                    _previewPlayer.SetDataSource(SoundGenerator.EnsureEmergencyBrutalBell(this));
+
                 _previewPlayer.Prepare();
+                if (AppPrefs.IsLoudnessBoosterEnabled(this))
+                {
+                    try
+                    {
+                        _previewBooster = new LoudnessEnhancer(_previewPlayer.AudioSessionId);
+                        _previewBooster.SetTargetGain(900);
+                        _previewBooster.SetEnabled(true);
+                    }
+                    catch { }
+                }
                 _previewPlayer.Start();
             }
             catch { }
@@ -914,6 +962,7 @@ namespace FajrIronAlarm
 
         private void StopPreviewAudio()
         {
+            try { _previewBooster?.Release(); _previewBooster = null; } catch { }
             try { _previewPlayer?.Stop(); _previewPlayer?.Release(); _previewPlayer = null; } catch { }
         }
 

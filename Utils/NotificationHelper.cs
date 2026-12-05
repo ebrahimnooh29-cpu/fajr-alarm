@@ -8,10 +8,10 @@ namespace FajrIronAlarm.Utils
 {
     public static class NotificationHelper
     {
-        public const string ChannelIronAlarm = "FajrIronAlarm_Iron_V2";
-        public const string ChannelNormalAdhan = "FajrIronAlarm_Adhan_V2";
-        public const string ChannelSilentInfo = "FajrIronAlarm_Silent_V2";
-        public const string ChannelPersistent = "FajrIronAlarm_Persistent_V2";
+        public const string ChannelIronAlarm = "FajrIronAlarm_Iron_V3";
+        public const string ChannelNormalAdhan = "FajrIronAlarm_Adhan_V3";
+        public const string ChannelSilentInfo = "FajrIronAlarm_Silent_V3";
+        public const string ChannelPersistent = "FajrIronAlarm_Persistent_V3";
 
         public const int NotifIdPersistent = 8001;
         public const int NotifIdInfoBase = 8100;

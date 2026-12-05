@@ -1,4 +1,4 @@
-name: Build Fajr Iron Alarm v2 APK
+name: Build Fajr Iron Alarm v3 APK
 
 on:
   push:
@@ -21,10 +21,17 @@ jobs:
         distribution: 'temurin'
         java-version: '17'
 
-    - name: Setup .NET 8
+    - name: Setup .NET 10
       uses: actions/setup-dotnet@v4
       with:
         dotnet-version: '10.0.x'
+
+    - name: Ensure FFmpeg is available
+      run: |
+        which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+
+    - name: Download & Loudness-Boost 5 Built-In Audio Models
+      run: python3 scripts/fetch_sounds.py
 
     - name: Install .NET Android Workload
       run: dotnet workload install android
@@ -54,5 +61,5 @@ jobs:
     - name: Upload Signed APK Artifact
       uses: actions/upload-artifact@v4
       with:
-        name: FajrIronAlarm-v2-APK
+        name: FajrIronAlarm-v3-APK
         path: bin/Release/net10.0-android/publish/*-Signed.apk

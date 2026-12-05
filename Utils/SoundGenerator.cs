@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Android.Content;
+using FajrIronAlarm.Models;
 
 namespace FajrIronAlarm.Utils
 {
@@ -8,61 +9,38 @@ namespace FajrIronAlarm.Utils
     {
         private const int SampleRate = 44100;
 
-        public static string EnsureBuiltInAlarmFile(Context ctx, int soundType)
+        // يُرجع رابط مورد أندرويد المدمج (android.resource://...) للنموذج رقم 0..4 إن وُجد
+        public static Android.Net.Uri? TryGetBundledRawUri(Context ctx, int modelIndex)
         {
-            string fileName = soundType switch
-            {
-                0 => "iron_bell_brutal_v2.wav",
-                1 => "air_raid_siren_v2.wav",
-                2 => "piezo_piercer_v2.wav",
-                4 => "gentle_chime_v2.wav",
-                _ => "iron_bell_brutal_v2.wav"
-            };
+            if (modelIndex < 0 || modelIndex >= SoundCatalog.BuiltInResourceNames.Length)
+                return null;
 
-            string filePath = Path.Combine(ctx.FilesDir!.AbsolutePath, fileName);
+            string resName = SoundCatalog.BuiltInResourceNames[modelIndex];
+            int resId = ctx.Resources?.GetIdentifier(resName, "raw", ctx.PackageName) ?? 0;
+            if (resId == 0) return null;
+
+            return Android.Net.Uri.Parse($"android.resource://{ctx.PackageName}/{resId}");
+        }
+
+        // احتياطي برمجي عنيف في حال عدم توفر مورد raw
+        public static string EnsureEmergencyBrutalBell(Context ctx)
+        {
+            string filePath = Path.Combine(ctx.FilesDir!.AbsolutePath, "iron_bell_brutal_v3.wav");
             if (File.Exists(filePath) && new FileInfo(filePath).Length > 1000)
                 return filePath;
 
-            int durationSec = soundType == 4 ? 2 : 4;
+            int durationSec = 4;
             int numSamples = SampleRate * durationSec;
             short[] buffer = new short[numSamples];
 
             for (int i = 0; i < numSamples; i++)
             {
                 double t = (double)i / SampleRate;
-                double sample = 0;
-
-                if (soundType == 0)
-                {
-                    double strike = (Math.Sin(2 * Math.PI * 14.0 * t) > 0) ? 1.0 : 0.25;
-                    double f1 = Math.Sin(2 * Math.PI * 2450.0 * t);
-                    double f2 = Math.Sin(2 * Math.PI * 3120.0 * t);
-                    double f3 = Math.Sign(Math.Sin(2 * Math.PI * 1225.0 * t)) * 0.4;
-                    sample = strike * (0.4 * f1 + 0.35 * f2 + 0.25 * f3);
-                }
-                else if (soundType == 1)
-                {
-                    double phase = 2 * Math.PI * (2000.0 * t - (1200.0 / (2 * Math.PI * 1.2)) * Math.Cos(2 * Math.PI * 1.2 * t));
-                    sample = Math.Tanh(Math.Sin(phase) * 2.6);
-                }
-                else if (soundType == 2)
-                {
-                    double cycle = t % 0.5;
-                    bool on = (cycle < 0.12) || (cycle > 0.20 && cycle < 0.32);
-                    if (on)
-                    {
-                        double s1 = Math.Sign(Math.Sin(2 * Math.PI * 2850.0 * t));
-                        double s2 = Math.Sin(2 * Math.PI * 3650.0 * t);
-                        sample = 0.6 * s1 + 0.4 * s2;
-                    }
-                }
-                else
-                {
-                    double env = Math.Exp(-3.0 * (t % 1.0));
-                    double freq = t < 1.0 ? 523.25 : 659.25;
-                    sample = env * 0.6 * (Math.Sin(2 * Math.PI * freq * t) + 0.3 * Math.Sin(4 * Math.PI * freq * t));
-                }
-
+                double strike = (Math.Sin(2 * Math.PI * 15.0 * t) > 0) ? 1.0 : 0.2;
+                double f1 = Math.Sin(2 * Math.PI * 2450.0 * t);
+                double f2 = Math.Sin(2 * Math.PI * 3150.0 * t);
+                double f3 = Math.Sign(Math.Sin(2 * Math.PI * 1225.0 * t)) * 0.4;
+                double sample = strike * (0.4 * f1 + 0.35 * f2 + 0.25 * f3);
                 buffer[i] = (short)(Math.Max(-1.0, Math.Min(1.0, sample)) * short.MaxValue);
             }
 

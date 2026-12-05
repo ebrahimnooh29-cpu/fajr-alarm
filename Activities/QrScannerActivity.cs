@@ -27,7 +27,7 @@ namespace FajrIronAlarm
             base.OnCreate(savedInstanceState);
             _mode = Intent?.GetStringExtra("MODE") ?? "VERIFY";
 
-            var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var root = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             root.SetBackgroundColor(Color.Black);
             root.SetPadding(24, 32, 24, 32);
 
@@ -109,8 +109,8 @@ namespace FajrIronAlarm
                 foreach (var id in manager.GetCameraIdList())
                 {
                     var chars = manager.GetCameraCharacteristics(id);
-                    var facing = (int?)chars.Get(CameraCharacteristics.LensFacing);
-                    if (facing == (int)LensFacing.Back) { backCamId = id; break; }
+                    var facing = (Java.Lang.Integer?)chars.Get(CameraCharacteristics.LensFacing);
+                    if (facing != null && facing.IntValue() == (int)LensFacing.Back) { backCamId = id; break; }
                 }
                 if (backCamId == null) return;
 
@@ -122,14 +122,12 @@ namespace FajrIronAlarm
                     var builder = _cameraDevice.CreateCaptureRequest(CameraTemplate.Preview);
                     builder.AddTarget(surface);
 
-#pragma warning disable CS0618
                     _cameraDevice.CreateCaptureSession(new List<Surface> { surface },
                         new SessionCallback(session =>
                         {
                             _captureSession = session;
                             _captureSession.SetRepeatingRequest(builder.Build(), null, null);
                         }), null);
-#pragma warning restore CS0618
                 }), null);
             }
             catch { }
