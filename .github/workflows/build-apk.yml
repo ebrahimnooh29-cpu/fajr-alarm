@@ -24,7 +24,7 @@ jobs:
     - name: Setup .NET 8
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '8.0.x'
+        dotnet-version: '10.0.x'
 
     - name: Install .NET Android Workload
       run: dotnet workload install android
@@ -43,7 +43,7 @@ jobs:
 
     - name: Build & Sign Release APK
       run: |
-        dotnet publish FajrIronAlarm.csproj -c Release -f net8.0-android \
+        dotnet publish FajrIronAlarm.csproj -c Release -f net10.0-android \
           -p:AndroidPackageFormat=apk \
           -p:AndroidKeyStore=true \
           -p:AndroidSigningKeyStore=fajr-release.keystore \
@@ -55,4 +55,4 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: FajrIronAlarm-v2-APK
-        path: bin/Release/net8.0-android/publish/*-Signed.apk
+        path: bin/Release/net10.0-android/publish/*-Signed.apk
