@@ -17,7 +17,7 @@ namespace FajrIronAlarm
         Label = "تنبيه الصلاة",
         Exported = true,
         ExcludeFromRecents = true,
-        LaunchMode = LaunchMode.SingleInstance,
+        LaunchMode = Android.Content.PM.LaunchMode.SingleInstance,
         ScreenOrientation = Android.Content.PM.ScreenOrientation.Portrait,
         Theme = "@style/AlarmTheme")]
     public class AlarmRingActivity : Activity, ISensorEventListener
