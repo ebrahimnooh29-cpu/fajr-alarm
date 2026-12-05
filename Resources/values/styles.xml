@@ -12,7 +12,5 @@
     <style name="AlarmTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#1A0505</item>
         <item name="android:windowFullscreen">true</item>
-        <item name="android:windowShowWhenLocked">true</item>
-        <item name="android:windowTurnScreenOn">true</item>
     </style>
 </resources>
