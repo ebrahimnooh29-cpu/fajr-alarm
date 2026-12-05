@@ -133,7 +133,7 @@ namespace FajrIronAlarm
 
         private void BuildTabbedShell()
         {
-            var outer = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var outer = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             outer.SetBackgroundColor(Color.ParseColor("#071820"));
 
             _tabContainer = new FrameLayout(this);
@@ -152,7 +152,7 @@ namespace FajrIronAlarm
 
             outer.AddView(_tabContainer);
 
-            var navBar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            var navBar = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Horizontal };
             navBar.SetBackgroundColor(Color.ParseColor("#0B222C"));
             navBar.SetPadding(8, 12, 8, 14);
             navBar.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
@@ -197,10 +197,10 @@ namespace FajrIronAlarm
         private View BuildTabPrayers()
         {
             var scroll = new ScrollView(this);
-            var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var root = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             root.SetPadding(28, 36, 28, 36);
 
-            var hero = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var hero = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             hero.SetBackgroundColor(Color.ParseColor("#0E313D"));
             hero.SetPadding(28, 26, 28, 26);
             var hLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
@@ -244,7 +244,7 @@ namespace FajrIronAlarm
             hint.SetPadding(4, 0, 4, 14);
             root.AddView(hint);
 
-            _prayerListContainer = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            _prayerListContainer = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             root.AddView(_prayerListContainer);
 
             var btnAzkar = CreateButton("🌅 قراءة أذكار الاستيقاظ والصباح ودعاء الأذان", "#0F766E");
@@ -279,14 +279,14 @@ namespace FajrIronAlarm
 
         private void AddInfoOnlyRow(string title, DateTime dt, string sub)
         {
-            var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            var row = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Horizontal };
             row.SetBackgroundColor(Color.ParseColor("#0A2029"));
             row.SetPadding(22, 16, 22, 16);
             var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
             lp.SetMargins(0, 0, 0, 12);
             row.LayoutParameters = lp;
 
-            var left = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var left = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             left.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
 
             var tvT = new TextView(this) { Text = title, TextSize = 15 };
@@ -311,14 +311,14 @@ namespace FajrIronAlarm
             int offset = AppPrefs.GetPrayerOffsetMinutes(this, pid);
             DateTime effectiveTime = pid == PrayerId.Manual ? baseTime : baseTime.AddMinutes(offset);
 
-            var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            var row = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Horizontal };
             row.SetBackgroundColor(Color.ParseColor(mode == AlertMode.IronAlarm ? "#241418" : "#112D38"));
             row.SetPadding(24, 20, 24, 20);
             var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
             lp.SetMargins(0, 0, 0, 14);
             row.LayoutParameters = lp;
 
-            var left = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var left = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             left.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
 
             var tvName = new TextView(this) { Text = PrayerMeta.GetArabicName(pid), TextSize = 17 };
@@ -354,7 +354,7 @@ namespace FajrIronAlarm
         private void OpenPrayerConfigDialog(PrayerId pid)
         {
             var scroll = new ScrollView(this);
-            var box = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var box = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             box.SetPadding(36, 24, 36, 24);
 
             var lblMode = new TextView(this) { Text = "نمط التنبيه لهذه الصلاة:", TextSize = 15 };
@@ -493,7 +493,7 @@ namespace FajrIronAlarm
         private View BuildTabAudio()
         {
             var scroll = new ScrollView(this);
-            var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var root = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             root.SetPadding(28, 36, 28, 36);
 
             var cardVol = CreateCard("🔊 التحكم المستقل بالصوت والأزرار");
@@ -593,7 +593,7 @@ namespace FajrIronAlarm
         private View BuildTabChallenges()
         {
             var scroll = new ScrollView(this);
-            var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var root = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             root.SetPadding(28, 36, 28, 36);
 
             var cardStreak = CreateCard("🏆 سجل الالتزام بصلاة الفجر");
@@ -648,7 +648,7 @@ namespace FajrIronAlarm
         private View BuildTabQiblaSettings()
         {
             var scroll = new ScrollView(this);
-            var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var root = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             root.SetPadding(28, 36, 28, 36);
 
             var cardQibla = CreateCard("🧭 بوصلة القبلة (تعمل بدون إنترنت)");
@@ -998,7 +998,7 @@ namespace FajrIronAlarm
 
         private LinearLayout CreateCard(string headerText)
         {
-            var card = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var card = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             card.SetBackgroundColor(Color.ParseColor("#0E2A35"));
             card.SetPadding(26, 22, 26, 22);
             var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);

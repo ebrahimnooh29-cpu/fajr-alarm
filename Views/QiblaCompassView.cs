@@ -64,9 +64,9 @@ namespace FajrIronAlarm.Views
             canvas.Rotate(-_azimuthDeg, cx, cy);
 
             DrawCardinal(canvas, "ش", cx, cy - radius + 48f, Color.ParseColor("#EF4444"));
-            DrawCardinal(canvas, "ج", cx, cy + radius - 22f, Color.LTGRAY);
-            DrawCardinal(canvas, "ق", cx + radius - 34f, cy + 12f, Color.LTGRAY);
-            DrawCardinal(canvas, "غ", cx - radius + 34f, cy + 12f, Color.LTGRAY);
+            DrawCardinal(canvas, "ج", cx, cy + radius - 22f, Color.LightGray);
+            DrawCardinal(canvas, "ق", cx + radius - 34f, cy + 12f, Color.LightGray);
+            DrawCardinal(canvas, "غ", cx - radius + 34f, cy + 12f, Color.LightGray);
 
             var northPath = new Android.Graphics.Path();
             northPath.MoveTo(cx, cy - radius * 0.72f);

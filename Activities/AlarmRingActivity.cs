@@ -107,7 +107,7 @@ namespace FajrIronAlarm
 
             var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
             root.SetPadding(36, 54, 36, 54);
-            root.Gravity = GravityFlags.CenterHorizontal;
+            root.SetGravity(GravityFlags.CenterHorizontal);
 
             string titleText = _isWakeupCheck
                 ? "⚠️ فحص الاستيقاظ! هل عدت للنوم؟"
@@ -160,7 +160,7 @@ namespace FajrIronAlarm
                     Gravity = GravityFlags.Center
                 };
                 _edtMathAnswer.SetTextColor(Color.White);
-                _edtMathAnswer.SetHintTextColor(Color.GRAY);
+                _edtMathAnswer.SetHintTextColor(Color.Gray);
                 mathCard.AddView(_edtMathAnswer);
 
                 _btnSubmitMath = new Button(this) { Text = "تحقق من الإجابة", TextSize = 16 };

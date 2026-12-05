@@ -54,7 +54,7 @@ namespace FajrIronAlarm
                 TextSize = 13,
                 Gravity = GravityFlags.Center
             };
-            hint.SetTextColor(Color.LTGRAY);
+            hint.SetTextColor(Color.LightGray);
             hint.SetPadding(0, 18, 0, 8);
             root.AddView(hint);
 
@@ -65,7 +65,7 @@ namespace FajrIronAlarm
                 Gravity = GravityFlags.Center
             };
             edtCode.SetTextColor(Color.White);
-            edtCode.SetHintTextColor(Color.GRAY);
+            edtCode.SetHintTextColor(Color.Gray);
             root.AddView(edtCode);
 
             var btnConfirm = new Button(this)
