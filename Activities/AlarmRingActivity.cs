@@ -168,6 +168,7 @@ namespace FajrIronAlarm
                 {
                     Hint = "اكتب الناتج هنا...",
                     InputType = InputTypes.ClassNumber | InputTypes.NumberFlagSigned,
+                    KeyListener = Android.Text.Method.DigitsKeyListener.GetInstance("0123456789-"),
                     TextSize = 22,
                     Gravity = GravityFlags.Center
                 };

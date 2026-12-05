@@ -196,6 +196,7 @@ namespace FajrIronAlarm
                 _tabButtons[i].SetTextColor(Color.ParseColor(i == index ? "#FBBF24" : "#94A3B8"));
             }
 
+            RefreshAllData();
             if (index == 3) RegisterCompassSensors();
             else UnregisterCompassSensors();
         }
@@ -406,7 +407,8 @@ namespace FajrIronAlarm
                 edtOffset = new EditText(this)
                 {
                     Text = AppPrefs.GetPrayerOffsetMinutes(this, pid).ToString(),
-                    InputType = Android.Text.InputTypes.ClassNumber | Android.Text.InputTypes.NumberFlagSigned
+                    InputType = Android.Text.InputTypes.ClassNumber | Android.Text.InputTypes.NumberFlagSigned,
+                    KeyListener = Android.Text.Method.DigitsKeyListener.GetInstance("0123456789-")
                 };
                 box.AddView(edtOffset);
             }
@@ -473,7 +475,7 @@ namespace FajrIronAlarm
                     if (chosenMode >= 0 && chosenMode <= 3)
                         AppPrefs.SetPrayerAlertMode(this, pid, (AlertMode)chosenMode);
 
-                    if (edtOffset != null && int.TryParse(edtOffset.Text, out int off))
+                    if (edtOffset != null && int.TryParse(edtOffset.Text?.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int off))
                         AppPrefs.SetPrayerOffsetMinutes(this, pid, Math.Clamp(off, -60, 60));
 
                     if (swPre != null) AppPrefs.SetPreAdhanEnabled(this, pid, swPre.Checked);
@@ -972,7 +974,8 @@ namespace FajrIronAlarm
             {
                 var lm = (LocationManager?)GetSystemService(LocationService);
                 Location? loc = lm?.GetLastKnownLocation(LocationManager.GpsProvider)
-                             ?? lm?.GetLastKnownLocation(LocationManager.NetworkProvider);
+                             ?? lm?.GetLastKnownLocation(LocationManager.NetworkProvider)
+                             ?? lm?.GetLastKnownLocation(LocationManager.PassiveProvider);
                 if (loc != null)
                 {
                     AppPrefs.SetLatitude(this, loc.Latitude);
@@ -983,13 +986,58 @@ namespace FajrIronAlarm
                 }
                 else
                 {
-                    Toast.MakeText(this, "فعّل GPS في الهاتف ثم اضغط مجدداً.", ToastLength.Short)!.Show();
+                    ShowManualCoordsDialog();
                 }
             }
             catch
             {
-                Toast.MakeText(this, "يرجى منح صلاحية الموقع أولاً.", ToastLength.Short)!.Show();
+                ShowManualCoordsDialog();
             }
+        }
+
+        private void ShowManualCoordsDialog()
+        {
+            var box = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
+            box.SetPadding(32, 20, 32, 10);
+            var edtLat = new EditText(this)
+            {
+                Hint = "خط العرض (مثال: 15.3694)",
+                Text = AppPrefs.GetLatitude(this).ToString(CultureInfo.InvariantCulture),
+                InputType = Android.Text.InputTypes.ClassNumber | Android.Text.InputTypes.NumberFlagDecimal | Android.Text.InputTypes.NumberFlagSigned,
+                KeyListener = Android.Text.Method.DigitsKeyListener.GetInstance("0123456789.-")
+            };
+            var edtLng = new EditText(this)
+            {
+                Hint = "خط الطول (مثال: 44.1910)",
+                Text = AppPrefs.GetLongitude(this).ToString(CultureInfo.InvariantCulture),
+                InputType = Android.Text.InputTypes.ClassNumber | Android.Text.InputTypes.NumberFlagDecimal | Android.Text.InputTypes.NumberFlagSigned,
+                KeyListener = Android.Text.Method.DigitsKeyListener.GetInstance("0123456789.-")
+            };
+            box.AddView(edtLat);
+            box.AddView(edtLng);
+
+            new AlertDialog.Builder(this)
+                .SetTitle("📍 تحديد الإحداثيات يدوياً")!
+                .SetMessage("لم يتم العثور على موقع GPS فوري؛ أدخل خط العرض والطول يدوياً:")!
+                .SetView(box)!
+                .SetPositiveButton("💾 حفظ", (s, e) =>
+                {
+                    if (double.TryParse(edtLat.Text?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double lat) &&
+                        double.TryParse(edtLng.Text?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double lng))
+                    {
+                        AppPrefs.SetLatitude(this, lat);
+                        AppPrefs.SetLongitude(this, lng);
+                        AlarmScheduler.ScheduleAll(this);
+                        RefreshAllData();
+                        Toast.MakeText(this, "تم حفظ الموقع وتحديث المواقيت!", ToastLength.Short)!.Show();
+                    }
+                    else
+                    {
+                        Toast.MakeText(this, "أدخل أرقام إحداثيات صحيحة.", ToastLength.Short)!.Show();
+                    }
+                })!
+                .SetNegativeButton("إلغاء", (s, e) => { })!
+                .Show();
         }
 
         private void ShowAzkarDialog()
@@ -1003,29 +1051,53 @@ namespace FajrIronAlarm
 
         private void OpenBatterySettings()
         {
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.M)
+            try
             {
-                try
+                if (Build.VERSION.SdkInt >= BuildVersionCodes.M)
                 {
                     var i = new Intent(Settings.ActionRequestIgnoreBatteryOptimizations);
                     i.SetData(Android.Net.Uri.Parse("package:" + PackageName));
                     StartActivity(i);
+                    return;
                 }
-                catch { }
+            }
+            catch { }
+
+            try
+            {
+                var fallback = new Intent(Settings.ActionApplicationDetailsSettings);
+                fallback.SetData(Android.Net.Uri.Parse("package:" + PackageName));
+                StartActivity(fallback);
+            }
+            catch
+            {
+                Toast.MakeText(this, "افتح إعدادات التطبيقات ← البطارية يدوياً.", ToastLength.Short)!.Show();
             }
         }
 
         private void OpenExactAlarmSettings()
         {
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.S)
+            try
             {
-                try
+                if (Build.VERSION.SdkInt >= BuildVersionCodes.S)
                 {
                     var i = new Intent(Settings.ActionRequestScheduleExactAlarm);
                     i.SetData(Android.Net.Uri.Parse("package:" + PackageName));
                     StartActivity(i);
+                    return;
                 }
-                catch { }
+            }
+            catch { }
+
+            try
+            {
+                var fallback = new Intent(Settings.ActionApplicationDetailsSettings);
+                fallback.SetData(Android.Net.Uri.Parse("package:" + PackageName));
+                StartActivity(fallback);
+            }
+            catch
+            {
+                Toast.MakeText(this, "افتح إعدادات المنبهات الدقيقة من إعدادات النظام.", ToastLength.Short)!.Show();
             }
         }
 
