@@ -94,7 +94,7 @@ namespace FajrIronAlarm.Utils
             int asr = AppPrefs.GetAsrSchool(ctx);
 
             var times = PrayerTimesCalculator.Calculate(now, lat, lng, tz, method, asr);
-            var (nextId, nextTime) = FindNextPrayer(times, now, lat, lng, tz, method, asr);
+            var (nextId, nextTime) = FindNextPrayer(ctx, times, now, lat, lng, tz, method, asr);
 
             string hijri = HijriDateHelper.GetFormattedHijriDate(now, AppPrefs.GetHijriOffset(ctx));
             TimeSpan diff = nextTime - now;
@@ -115,15 +115,15 @@ namespace FajrIronAlarm.Utils
         }
 
         public static (PrayerId nextId, DateTime nextTime) FindNextPrayer(
-            DailyPrayerTimes today, DateTime now, double lat, double lng, double tz, CalcMethod method, int asr)
+            Context ctx, DailyPrayerTimes today, DateTime now, double lat, double lng, double tz, CalcMethod method, int asr)
         {
             foreach (var p in PrayerMeta.MainFive)
             {
-                DateTime t = today.GetTime(p);
+                DateTime t = today.GetTime(p).AddMinutes(AppPrefs.GetPrayerOffsetMinutes(ctx, p));
                 if (t > now) return (p, t);
             }
             var tomorrow = PrayerTimesCalculator.Calculate(now.AddDays(1), lat, lng, tz, method, asr);
-            return (PrayerId.Fajr, tomorrow.Fajr);
+            return (PrayerId.Fajr, tomorrow.Fajr.AddMinutes(AppPrefs.GetPrayerOffsetMinutes(ctx, PrayerId.Fajr)));
         }
     }
 }

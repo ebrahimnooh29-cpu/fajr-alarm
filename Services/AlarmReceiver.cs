@@ -43,10 +43,42 @@ namespace FajrIronAlarm
 
             string eventKind = intent.GetStringExtra("EVENT_KIND") ?? "MAIN_PRAYER";
             var pid = (PrayerId)intent.GetIntExtra("PRAYER_ID", 0);
+            string customTitle = intent.GetStringExtra("CUSTOM_TITLE") ?? "";
 
-            if (eventKind == "MAIN_PRAYER" || eventKind == "PRE_ADHAN" || eventKind == "IQAMAH")
+            if (eventKind == "MAIN_PRAYER" || eventKind == "PRE_ADHAN" || eventKind == "IQAMAH" ||
+                eventKind == "RAMADAN_SUHOOR" || eventKind == "RAMADAN_IMSAK" ||
+                eventKind == "EXTRA_IRON" || eventKind == "EXTRA_NORMAL")
             {
                 AlarmScheduler.ScheduleAll(context);
+            }
+
+            if (eventKind == "RAMADAN_SUHOOR")
+            {
+                StartAlarmService(context, PrayerId.Fajr, isIronMode: true, isWakeupCheck: false, overrideTitle: "🌙 وقت السحور المبارك! تسحّروا فإن في السحور بركة");
+                return;
+            }
+
+            if (eventKind == "RAMADAN_IMSAK")
+            {
+                NotificationHelper.ShowSimpleNotification(
+                    context,
+                    NotificationHelper.NotifIdInfoBase + 60,
+                    "⏳ تنبيه الإمساك قبل أذان الفجر",
+                    $"تبقّى {AppPrefs.GetImsakMinutesBeforeFajr(context)} دقيقة على أذان الفجر."
+                );
+                return;
+            }
+
+            if (eventKind == "EXTRA_IRON" || eventKind == "EXTRA_NORMAL")
+            {
+                StartAlarmService(
+                    context,
+                    PrayerId.Manual,
+                    isIronMode: eventKind == "EXTRA_IRON",
+                    isWakeupCheck: false,
+                    overrideTitle: string.IsNullOrEmpty(customTitle) ? "⏰ منبه إضافي" : $"⏰ {customTitle}"
+                );
+                return;
             }
 
             if (eventKind == "PRE_ADHAN")
@@ -112,7 +144,7 @@ namespace FajrIronAlarm
             StartAlarmService(context, pid, isIronMode: isIron, isWakeupCheck: false);
         }
 
-        public static void StartAlarmService(Context context, PrayerId pid, bool isIronMode, bool isWakeupCheck)
+        public static void StartAlarmService(Context context, PrayerId pid, bool isIronMode, bool isWakeupCheck, string overrideTitle = "")
         {
             AppPrefs.SetAlarmCurrentlyRinging(context, true);
             AppPrefs.SetActiveRingingPrayerId(context, (int)pid);
@@ -122,6 +154,8 @@ namespace FajrIronAlarm
             svc.PutExtra("PRAYER_ID", (int)pid);
             svc.PutExtra("IS_IRON", isIronMode);
             svc.PutExtra("IS_WAKEUP_CHECK", isWakeupCheck);
+            if (!string.IsNullOrEmpty(overrideTitle))
+                svc.PutExtra("OVERRIDE_TITLE", overrideTitle);
 
             if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
                 context.StartForegroundService(svc);

@@ -255,6 +255,10 @@ namespace FajrIronAlarm
             _prayerListContainer = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             root.AddView(_prayerListContainer);
 
+            var btnExtraAlarms = CreateButton("⏰ إدارة المنبهات الإضافية المتعددة وأيام الأسبوع", "#1E3A8A");
+            btnExtraAlarms.Click += (s, e) => OpenExtraAlarmsDialog();
+            root.AddView(btnExtraAlarms);
+
             var btnAzkar = CreateButton("🌅 أذكار الاستيقاظ والصباح ودعاء الأذان", "#0F766E");
             btnAzkar.Click += (s, e) => ShowAzkarDialog();
             root.AddView(btnAzkar);
@@ -385,6 +389,7 @@ namespace FajrIronAlarm
             }
             box.AddView(rgMode);
 
+            CheckBox[]? dayBoxes = null;
             if (pid == PrayerId.Manual)
             {
                 var btnTime = new Button(this) { Text = $"🕒 تغيير الوقت ({AppPrefs.GetManualHour(this):D2}:{AppPrefs.GetManualMinute(this):D2})" };
@@ -398,19 +403,93 @@ namespace FajrIronAlarm
                     }, AppPrefs.GetManualHour(this), AppPrefs.GetManualMinute(this), false).Show();
                 };
                 box.AddView(btnTime);
+
+                box.AddView(new TextView(this) { Text = "\nأيام تكرار المنبه اليدوي في الأسبوع:", TextSize = 14 });
+                int curMask = AppPrefs.GetManualDaysMask(this);
+                string[] dayNames = { "الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت" };
+                dayBoxes = new CheckBox[7];
+                for (int d = 0; d < 7; d++)
+                {
+                    var cb = new CheckBox(this)
+                    {
+                        Text = dayNames[d],
+                        Checked = (curMask & (1 << d)) != 0
+                    };
+                    dayBoxes[d] = cb;
+                    box.AddView(cb);
+                }
             }
 
-            EditText? edtOffset = null;
+            int selectedOffset = AppPrefs.GetPrayerOffsetMinutes(this, pid);
             if (pid != PrayerId.Manual)
             {
-                box.AddView(new TextView(this) { Text = "\nتقديم (-) أو تأخير (+) بالدقائق (مثال: -10 أو 0):", TextSize = 14 });
-                edtOffset = new EditText(this)
+                var lblOffset = new TextView(this)
                 {
-                    Text = AppPrefs.GetPrayerOffsetMinutes(this, pid).ToString(),
-                    InputType = Android.Text.InputTypes.ClassNumber | Android.Text.InputTypes.NumberFlagSigned,
-                    KeyListener = Android.Text.Method.DigitsKeyListener.GetInstance("0123456789-")
+                    Text = "\nتعديل وقت الأذان (تقديم − / تأخير + بالدقائق):",
+                    TextSize = 14
                 };
-                box.AddView(edtOffset);
+                lblOffset.SetTypeface(null, TypefaceStyle.Bold);
+                box.AddView(lblOffset);
+
+                var stepperRow = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Horizontal };
+                stepperRow.SetGravity(GravityFlags.CenterVertical);
+                stepperRow.SetPadding(0, 10, 0, 6);
+
+                var txtOffsetVal = new TextView(this)
+                {
+                    TextSize = 18,
+                    Gravity = GravityFlags.Center
+                };
+                txtOffsetVal.SetTypeface(null, TypefaceStyle.Bold);
+                txtOffsetVal.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1.4f);
+
+                Action refreshOffsetLabel = () =>
+                {
+                    string sign = selectedOffset > 0 ? "+" : "";
+                    txtOffsetVal.Text = $"{sign}{selectedOffset} د";
+                    txtOffsetVal.SetTextColor(Color.ParseColor(
+                        selectedOffset < 0 ? "#F59E0B" : (selectedOffset > 0 ? "#38BDF8" : "#10B981")));
+                };
+                refreshOffsetLabel();
+
+                txtOffsetVal.Click += (s, e) =>
+                {
+                    selectedOffset = 0;
+                    refreshOffsetLabel();
+                };
+
+                Button MakeStepBtn(string label, int delta, string hexBg)
+                {
+                    var b = new Button(this) { Text = label, TextSize = 15 };
+                    b.SetAllCaps(false);
+                    b.SetTextColor(Color.White);
+                    b.SetBackgroundColor(Color.ParseColor(hexBg));
+                    var blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+                    blp.SetMargins(4, 0, 4, 0);
+                    b.LayoutParameters = blp;
+                    b.Click += (s, e) =>
+                    {
+                        selectedOffset = Math.Clamp(selectedOffset + delta, -60, 60);
+                        refreshOffsetLabel();
+                    };
+                    return b;
+                }
+
+                stepperRow.AddView(MakeStepBtn("−5", -5, "#7F1D1D"));
+                stepperRow.AddView(MakeStepBtn("−1", -1, "#B91C1C"));
+                stepperRow.AddView(txtOffsetVal);
+                stepperRow.AddView(MakeStepBtn("+1", 1, "#0F766E"));
+                stepperRow.AddView(MakeStepBtn("+5", 5, "#065F46"));
+                box.AddView(stepperRow);
+
+                var hintOff = new TextView(this)
+                {
+                    Text = "اضغط على الرقم في المنتصف لإرجاعه إلى 0 (المدى: −60 إلى +60 دقيقة)",
+                    TextSize = 11,
+                    Gravity = GravityFlags.Center
+                };
+                hintOff.SetTextColor(Color.Gray);
+                box.AddView(hintOff);
             }
 
             Switch? swPre = null;
@@ -475,8 +554,16 @@ namespace FajrIronAlarm
                     if (chosenMode >= 0 && chosenMode <= 3)
                         AppPrefs.SetPrayerAlertMode(this, pid, (AlertMode)chosenMode);
 
-                    if (edtOffset != null && int.TryParse(edtOffset.Text?.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int off))
-                        AppPrefs.SetPrayerOffsetMinutes(this, pid, Math.Clamp(off, -60, 60));
+                    if (pid == PrayerId.Manual && dayBoxes != null)
+                    {
+                        int mask = 0;
+                        for (int d = 0; d < 7; d++)
+                            if (dayBoxes[d].Checked) mask |= (1 << d);
+                        AppPrefs.SetManualDaysMask(this, mask == 0 ? 127 : mask);
+                    }
+
+                    if (pid != PrayerId.Manual)
+                        AppPrefs.SetPrayerOffsetMinutes(this, pid, Math.Clamp(selectedOffset, -60, 60));
 
                     if (swPre != null) AppPrefs.SetPreAdhanEnabled(this, pid, swPre.Checked);
                     if (edtPreMin != null && int.TryParse(edtPreMin.Text, out int pm))
@@ -631,6 +718,7 @@ namespace FajrIronAlarm
             };
             cardCh.AddView(spDiff);
 
+            cardCh.AddView(CreateSwitch("تحدي كتابة ذكر الاستيقاظ بدقة (مثال: الصلاة خير من النوم)", AppPrefs.IsDhikrChallengeEnabled(this), v => AppPrefs.SetDhikrChallengeEnabled(this, v)));
             cardCh.AddView(CreateSwitch("تحدي هزّ الهاتف بقوة (30 هزّة)", AppPrefs.IsShakeChallengeEnabled(this), v => AppPrefs.SetShakeChallengeEnabled(this, v)));
             cardCh.AddView(CreateSwitch("تحدي المشي بالهاتف (20 خطوة فعلية)", AppPrefs.IsStepsChallengeEnabled(this), v => AppPrefs.SetStepsChallengeEnabled(this, v)));
             cardCh.AddView(CreateSwitch("تحدي مسح رمز QR (خارج الغرفة)", AppPrefs.IsQrChallengeEnabled(this), v => AppPrefs.SetQrChallengeEnabled(this, v)));
@@ -673,6 +761,31 @@ namespace FajrIronAlarm
             }));
             root.AddView(cardExtras);
 
+            // وضع رمضان المبارك (السحور والإمساك)
+            var cardRamadan = CreateCard("🌙 وضع رمضان المبارك (السحور والإمساك)");
+            cardRamadan.AddView(CreateSwitch("تفعيل منبه السحور الحديدي (قبل الفجر بـ 50 دقيقة)", AppPrefs.IsRamadanSuhoorEnabled(this), v =>
+            {
+                AppPrefs.SetRamadanSuhoorEnabled(this, v);
+                AlarmScheduler.ScheduleAll(this);
+            }));
+            cardRamadan.AddView(CreateSwitch("تفعيل تنبيه الإمساك (قبل الفجر بـ 10 دقائق)", AppPrefs.IsRamadanImsakEnabled(this), v =>
+            {
+                AppPrefs.SetRamadanImsakEnabled(this, v);
+                AlarmScheduler.ScheduleAll(this);
+            }));
+            root.AddView(cardRamadan);
+
+            // النسخ الاحتياطي للإعدادات وسجل الالتزام
+            var cardBackup = CreateCard("💾 النسخ الاحتياطي للإعدادات وسجل الالتزام (JSON)");
+            var btnExport = CreateButton("📤 تصدير نسخة احتياطية لإعداداتي وسجل الفجر", "#0F766E");
+            btnExport.Click += (s, e) => ShowExportBackupDialog();
+            cardBackup.AddView(btnExport);
+
+            var btnImport = CreateButton("📥 استعادة الإعدادات من نص JSON محفوظ", "#374151");
+            btnImport.Click += (s, e) => ShowImportBackupDialog();
+            cardBackup.AddView(btnImport);
+            root.AddView(cardBackup);
+
             scroll.AddView(root);
             return scroll;
         }
@@ -700,7 +813,31 @@ namespace FajrIronAlarm
             _txtCoordsInfo.SetTextColor(Color.ParseColor("#CBD5E1"));
             cardLoc.AddView(_txtCoordsInfo);
 
-            var btnGps = CreateButton("🛰️ تحديث الموقع تلقائياً من GPS", "#0F766E");
+            var lblCity = new TextView(this) { Text = "\nاختر مدينتك من القائمة الجاهزة (بدون إنترنت أو GPS):", TextSize = 14 };
+            lblCity.SetTextColor(Color.White);
+            cardLoc.AddView(lblCity);
+
+            var cityNames = new List<string> { "-- اختر مدينة لتطبيق إحداثياتها فوراً --" };
+            foreach (var c in CityCatalog.Presets) cityNames.Add(c.Name);
+
+            var spCity = new Spinner(this);
+            spCity.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerDropDownItem, cityNames);
+            spCity.ItemSelected += (s, e) =>
+            {
+                if (e.Position > 0 && e.Position <= CityCatalog.Presets.Length)
+                {
+                    var chosen = CityCatalog.Presets[e.Position - 1];
+                    AppPrefs.SetLatitude(this, chosen.Latitude);
+                    AppPrefs.SetLongitude(this, chosen.Longitude);
+                    AppPrefs.SetCalcMethod(this, chosen.RecommendedMethod);
+                    AlarmScheduler.ScheduleAll(this);
+                    RefreshAllData();
+                    Toast.MakeText(this, $"تم ضبط الموقع على: {chosen.Name}", ToastLength.Short)!.Show();
+                }
+            };
+            cardLoc.AddView(spCity);
+
+            var btnGps = CreateButton("🛰️ تحديث الموقع تلقائياً من GPS أو إدخاله يدوياً", "#0F766E");
             btnGps.Click += (s, e) => UpdateLocationFromGps();
             cardLoc.AddView(btnGps);
 
@@ -838,7 +975,7 @@ namespace FajrIronAlarm
             int asr = AppPrefs.GetAsrSchool(this);
 
             var today = PrayerTimesCalculator.Calculate(now, lat, lng, tz, method, asr);
-            var (nextId, nextTime) = NotificationHelper.FindNextPrayer(today, now, lat, lng, tz, method, asr);
+            var (nextId, nextTime) = NotificationHelper.FindNextPrayer(this, today, now, lat, lng, tz, method, asr);
             TimeSpan rem = nextTime - now;
             if (rem < TimeSpan.Zero) rem = TimeSpan.Zero;
 
@@ -1153,6 +1290,136 @@ namespace FajrIronAlarm
             lp.SetMargins(0, 8, 0, 8);
             btn.LayoutParameters = lp;
             return btn;
+        }
+
+        private void OpenExtraAlarmsDialog()
+        {
+            var list = AppPrefs.GetExtraAlarms(this);
+            var scroll = new ScrollView(this);
+            var box = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
+            box.SetPadding(28, 20, 28, 20);
+
+            var btnAdd = CreateButton("➕ إضافة منبه جديد", "#059669");
+            btnAdd.Click += (s, e) =>
+            {
+                new TimePickerDialog(this, (ts, ta) =>
+                {
+                    list.Add(new ExtraAlarmItem
+                    {
+                        Label = $"منبه إضافي #{list.Count + 1}",
+                        Hour = ta.HourOfDay,
+                        Minute = ta.Minute,
+                        Enabled = true,
+                        IsIronMode = true,
+                        DaysMask = 127
+                    });
+                    AppPrefs.SaveExtraAlarms(this, list);
+                    AlarmScheduler.ScheduleAll(this);
+                    Toast.MakeText(this, $"تمت إضافة المنبه ({ta.HourOfDay:D2}:{ta.Minute:D2})", ToastLength.Short)!.Show();
+                    OpenExtraAlarmsDialog();
+                }, 5, 30, false).Show();
+            };
+            box.AddView(btnAdd);
+
+            if (list.Count == 0)
+            {
+                box.AddView(new TextView(this) { Text = "\nلا توجد منبهات إضافية بعد. اضغط «إضافة منبه جديد» أعلاه.", TextSize = 14 });
+            }
+            else
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    int idx = i;
+                    var item = list[i];
+                    var row = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Horizontal };
+                    row.SetPadding(10, 14, 10, 14);
+
+                    var sw = new Switch(this)
+                    {
+                        Text = $"{item.Hour:D2}:{item.Minute:D2} — {item.Label} {(item.IsIronMode ? "🔥" : "🔔")}",
+                        Checked = item.Enabled,
+                        LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
+                    };
+                    sw.CheckedChange += (s, e) =>
+                    {
+                        list[idx].Enabled = e.IsChecked;
+                        AppPrefs.SaveExtraAlarms(this, list);
+                        AlarmScheduler.ScheduleAll(this);
+                    };
+
+                    var btnDel = new Button(this) { Text = "🗑️" };
+                    btnDel.Click += (s, e) =>
+                    {
+                        list.RemoveAt(idx);
+                        AppPrefs.SaveExtraAlarms(this, list);
+                        AlarmScheduler.ScheduleAll(this);
+                        OpenExtraAlarmsDialog();
+                    };
+
+                    row.AddView(sw);
+                    row.AddView(btnDel);
+                    box.AddView(row);
+                }
+            }
+
+            scroll.AddView(box);
+            new AlertDialog.Builder(this)
+                .SetTitle("⏰ المنبهات الإضافية المتعددة")!
+                .SetView(scroll)!
+                .SetPositiveButton("تم", (s, e) => { })!
+                .Show();
+        }
+
+        private void ShowExportBackupDialog()
+        {
+            string json = AppPrefs.ExportBackupJson(this);
+            var cm = (ClipboardManager?)GetSystemService(ClipboardService);
+            if (cm != null)
+            {
+                cm.PrimaryClip = ClipData.NewPlainText("FajrAlarmBackup", json);
+            }
+
+            var edt = new EditText(this)
+            {
+                Text = json,
+                TextSize = 11
+            };
+
+            new AlertDialog.Builder(this)
+                .SetTitle("📤 تم نسخ النسخة الاحتياطية للحافظة!")!
+                .SetMessage("احتفظ بهذا النص في ملاحظاتك أو تيليجرام لاستعادته في أي وقت:")!
+                .SetView(edt)!
+                .SetPositiveButton("إغلاق", (s, e) => { })!
+                .Show();
+        }
+
+        private void ShowImportBackupDialog()
+        {
+            var edt = new EditText(this)
+            {
+                Hint = "الصق نص النسخة الاحتياطية (JSON) هنا...",
+                TextSize = 12
+            };
+
+            new AlertDialog.Builder(this)
+                .SetTitle("📥 استعادة الإعدادات وسجل الالتزام")!
+                .SetView(edt)!
+                .SetPositiveButton("استعادة الآن", (s, e) =>
+                {
+                    try
+                    {
+                        int restored = AppPrefs.ImportBackupJson(this, edt.Text ?? "");
+                        AlarmScheduler.ScheduleAll(this);
+                        RefreshAllData();
+                        Toast.MakeText(this, $"تمت استعادة {restored} إعداداً وسجل الالتزام بنجاح! ✅", ToastLength.Long)!.Show();
+                    }
+                    catch
+                    {
+                        Toast.MakeText(this, "صيغة النص غير صحيحة! تأكد من لصق نص JSON كاملاً.", ToastLength.Long)!.Show();
+                    }
+                })!
+                .SetNegativeButton("إلغاء", (s, e) => { })!
+                .Show();
         }
     }
 }

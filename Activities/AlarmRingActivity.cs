@@ -36,9 +36,15 @@ namespace FajrIronAlarm
         private Sensor? _stepDetector;
 
         private bool _needMath;
+        private bool _needDhikr;
         private bool _needShake;
         private bool _needSteps;
         private bool _needQr;
+        private string _targetDhikrPhrase = "";
+        private string _overrideTitle = "";
+        private TextView? _txtDhikrTarget;
+        private EditText? _edtDhikrInput;
+        private Button? _btnSubmitDhikr;
 
         private int _mathRemaining;
         private int _currentExpectedAnswer;
@@ -82,10 +88,12 @@ namespace FajrIronAlarm
             _prayerId = (PrayerId)(Intent?.GetIntExtra("PRAYER_ID", 0) ?? 0);
             _isIronMode = Intent?.GetBooleanExtra("IS_IRON", true) ?? true;
             _isWakeupCheck = Intent?.GetBooleanExtra("IS_WAKEUP_CHECK", false) ?? false;
+            _overrideTitle = Intent?.GetStringExtra("OVERRIDE_TITLE") ?? "";
 
             if (_isIronMode)
             {
                 _needMath = AppPrefs.IsMathChallengeEnabled(this);
+                _needDhikr = !_isWakeupCheck && AppPrefs.IsDhikrChallengeEnabled(this);
                 _needShake = AppPrefs.IsShakeChallengeEnabled(this);
                 _needSteps = !_isWakeupCheck && AppPrefs.IsStepsChallengeEnabled(this);
                 _needQr = !_isWakeupCheck && AppPrefs.IsQrChallengeEnabled(this);
@@ -98,6 +106,7 @@ namespace FajrIronAlarm
             else
             {
                 _needMath = false;
+                _needDhikr = false;
                 _needShake = false;
                 _needSteps = false;
                 _needQr = false;
@@ -121,9 +130,11 @@ namespace FajrIronAlarm
             root.SetPadding(36, 54, 36, 54);
             root.SetGravity(GravityFlags.CenterHorizontal);
 
-            string titleText = _isWakeupCheck
-                ? "⚠️ فحص الاستيقاظ! هل عدت للنوم؟"
-                : (_prayerId == PrayerId.Fajr ? "🕌 الصلاة خيرٌ من النوم!" : $"🕌 حان موعد {PrayerMeta.GetArabicName(_prayerId)}");
+            string titleText = !string.IsNullOrEmpty(_overrideTitle)
+                ? _overrideTitle
+                : (_isWakeupCheck
+                    ? "⚠️ فحص الاستيقاظ! هل عدت للنوم؟"
+                    : (_prayerId == PrayerId.Fajr ? "🕌 الصلاة خيرٌ من النوم!" : $"🕌 حان موعد {PrayerMeta.GetArabicName(_prayerId)}"));
 
             var header = new TextView(this)
             {
@@ -183,6 +194,42 @@ namespace FajrIronAlarm
                 mathCard.AddView(_btnSubmitMath);
 
                 root.AddView(mathCard);
+            }
+
+            if (_needDhikr)
+            {
+                var rndD = new Random();
+                _targetDhikrPhrase = DhikrChallengeCatalog.Phrases[rndD.Next(DhikrChallengeCatalog.Phrases.Length)];
+
+                var dhikrCard = CreateChallengeBox("✍️ تحدي كتابة ذكر الاستيقاظ بدقة");
+
+                _txtDhikrTarget = new TextView(this)
+                {
+                    Text = $"اكتب العبارة التالية:\n«{_targetDhikrPhrase}»",
+                    TextSize = 18,
+                    Gravity = GravityFlags.Center
+                };
+                _txtDhikrTarget.SetTextColor(Color.ParseColor("#34D399"));
+                _txtDhikrTarget.SetTypeface(null, TypefaceStyle.Bold);
+                dhikrCard.AddView(_txtDhikrTarget);
+
+                _edtDhikrInput = new EditText(this)
+                {
+                    Hint = "اكتب الذكر هنا...",
+                    TextSize = 18,
+                    Gravity = GravityFlags.Center
+                };
+                _edtDhikrInput.SetTextColor(Color.White);
+                _edtDhikrInput.SetHintTextColor(Color.Gray);
+                dhikrCard.AddView(_edtDhikrInput);
+
+                _btnSubmitDhikr = new Button(this) { Text = "تأكيد كتابة الذكر", TextSize = 16 };
+                _btnSubmitDhikr.SetBackgroundColor(Color.ParseColor("#0F766E"));
+                _btnSubmitDhikr.SetTextColor(Color.White);
+                _btnSubmitDhikr.Click += (s, e) => CheckDhikrAnswer();
+                dhikrCard.AddView(_btnSubmitDhikr);
+
+                root.AddView(dhikrCard);
             }
 
             if (_needShake)
@@ -306,6 +353,24 @@ namespace FajrIronAlarm
             if (_edtMathAnswer != null) _edtMathAnswer.Text = "";
         }
 
+        private void CheckDhikrAnswer()
+        {
+            string typed = DhikrChallengeCatalog.NormalizeArabic(_edtDhikrInput?.Text ?? "");
+            string expected = DhikrChallengeCatalog.NormalizeArabic(_targetDhikrPhrase);
+            if (!string.IsNullOrEmpty(typed) && typed == expected)
+            {
+                _needDhikr = false;
+                if (_txtDhikrTarget != null) _txtDhikrTarget.Text = "✅ بارك الله فيك! تم إتمام الذكر.";
+                if (_edtDhikrInput != null) _edtDhikrInput.Enabled = false;
+                if (_btnSubmitDhikr != null) _btnSubmitDhikr.Enabled = false;
+                UpdateChallengeState();
+            }
+            else
+            {
+                Toast.MakeText(this, "العبارة غير مطابقة! اكتبها كما هي ظاهرة أعلاه.", ToastLength.Short)!.Show();
+            }
+        }
+
         private void CheckMathAnswer()
         {
             if (int.TryParse(_edtMathAnswer?.Text?.Trim(), out int ans) && ans == _currentExpectedAnswer)
@@ -425,7 +490,7 @@ namespace FajrIronAlarm
                 _btnScanQr.Enabled = false;
             }
 
-            bool allDone = !_needMath && !_needShake && !_needSteps && _qrVerified;
+            bool allDone = !_needMath && !_needDhikr && !_needShake && !_needSteps && _qrVerified;
             if (allDone)
             {
                 _txtStatus.Text = _isIronMode

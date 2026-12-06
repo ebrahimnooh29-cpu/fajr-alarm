@@ -81,12 +81,15 @@ namespace FajrIronAlarm
             _prayerId = (PrayerId)(intent?.GetIntExtra("PRAYER_ID", 0) ?? 0);
             _isIronMode = intent?.GetBooleanExtra("IS_IRON", true) ?? true;
             _isWakeupCheck = intent?.GetBooleanExtra("IS_WAKEUP_CHECK", false) ?? false;
+            string overrideTitle = intent?.GetStringExtra("OVERRIDE_TITLE") ?? "";
             _isEscalated = false;
 
             var ringIntent = new Intent(this, typeof(AlarmRingActivity));
             ringIntent.PutExtra("PRAYER_ID", (int)_prayerId);
             ringIntent.PutExtra("IS_IRON", _isIronMode);
             ringIntent.PutExtra("IS_WAKEUP_CHECK", _isWakeupCheck);
+            if (!string.IsNullOrEmpty(overrideTitle))
+                ringIntent.PutExtra("OVERRIDE_TITLE", overrideTitle);
             ringIntent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop | ActivityFlags.NoUserAction);
 
             var pFlags = PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable;

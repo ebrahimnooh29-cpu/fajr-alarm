@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace FajrIronAlarm.Models
 {
@@ -31,21 +32,94 @@ namespace FajrIronAlarm.Models
 
     public enum MathDifficulty
     {
-        Easy = 0,     // جمع وطرح بسيط لرقمين (مثال: 18 + 14)
-        Medium = 1,   // جمع/طرح أكبر أو ضرب بسيط (مثال: 7 × 8 + 9)
-        Hard = 2      // معادلة مركبة (مثال: (14 + 12) × 4)
+        Easy = 0,
+        Medium = 1,
+        Hard = 2
+    }
+
+    public class CityPreset
+    {
+        public string Name { get; }
+        public double Latitude { get; }
+        public double Longitude { get; }
+        public CalcMethod RecommendedMethod { get; }
+
+        public CityPreset(string name, double lat, double lng, CalcMethod method = CalcMethod.MuslimWorldLeague)
+        {
+            Name = name;
+            Latitude = lat;
+            Longitude = lng;
+            RecommendedMethod = method;
+        }
+    }
+
+    public class ExtraAlarmItem
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+        public string Label { get; set; } = "منبه إضافي";
+        public int Hour { get; set; } = 5;
+        public int Minute { get; set; } = 0;
+        public bool Enabled { get; set; } = true;
+        public bool IsIronMode { get; set; } = true;
+        // Bitmask: bit 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat. 0 = Once (كل يوم/مرة)
+        public int DaysMask { get; set; } = 127;
+    }
+
+    public static class CityCatalog
+    {
+        public static readonly CityPreset[] Presets =
+        {
+            new CityPreset("إب — اليمن", 13.9759, 44.1709, CalcMethod.MuslimWorldLeague),
+            new CityPreset("صنعاء — اليمن", 15.3694, 44.1910, CalcMethod.MuslimWorldLeague),
+            new CityPreset("عدن — اليمن", 12.7855, 45.0187, CalcMethod.MuslimWorldLeague),
+            new CityPreset("تعز — اليمن", 13.5789, 44.0219, CalcMethod.MuslimWorldLeague),
+            new CityPreset("الحديدة — اليمن", 14.7978, 42.9545, CalcMethod.MuslimWorldLeague),
+            new CityPreset("المكلا (حضرموت) — اليمن", 14.5425, 49.1242, CalcMethod.MuslimWorldLeague),
+            new CityPreset("ذمار — اليمن", 14.5426, 44.4051, CalcMethod.MuslimWorldLeague),
+            new CityPreset("مأرب — اليمن", 15.4620, 45.3260, CalcMethod.MuslimWorldLeague),
+            new CityPreset("مكة المكرمة — السعودية", 21.4225, 39.8262, CalcMethod.UmmAlQura),
+            new CityPreset("المدينة المنورة — السعودية", 24.4672, 39.6024, CalcMethod.UmmAlQura),
+            new CityPreset("الرياض — السعودية", 24.7136, 46.6753, CalcMethod.UmmAlQura),
+            new CityPreset("القاهرة — مصر", 30.0444, 31.2357, CalcMethod.Egyptian),
+            new CityPreset("القدس — فلسطين", 31.7683, 35.2137, CalcMethod.MuslimWorldLeague),
+            new CityPreset("عمّان — الأردن", 31.9454, 35.9284, CalcMethod.MuslimWorldLeague),
+            new CityPreset("دبي — الإمارات", 25.2048, 55.2708, CalcMethod.UmmAlQura)
+        };
+    }
+
+    public static class DhikrChallengeCatalog
+    {
+        public static readonly string[] Phrases =
+        {
+            "الصلاة خير من النوم",
+            "الحمد لله الذي أحيانا",
+            "أستغفر الله العظيم",
+            "لا إله إلا الله",
+            "سبحان الله وبحمده",
+            "توكلت على الله"
+        };
+
+        public static string NormalizeArabic(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return "";
+            return s.Trim()
+                .Replace("أ", "ا").Replace("إ", "ا").Replace("آ", "ا")
+                .Replace("ى", "ي").Replace("ة", "ه")
+                .Replace("َ", "").Replace("ُ", "").Replace("ِ", "")
+                .Replace("ّ", "").Replace("ْ", "").Replace("ً", "")
+                .Replace("ٌ", "").Replace("ٍ", "");
+        }
     }
 
     public static class SoundCatalog
     {
-        // 5 نماذج مدمجة ومضخّمة الصوت + خيار ملف مخصص من الهاتف (رقم 5)
         public static readonly string[] BuiltInResourceNames =
         {
-            "sound_qum_ya_akhi",     // 0: قم يا أخي الحماسي
-            "sound_fajr_makkah",     // 1: أذان الفجر المكي
-            "sound_makkah_mulla",    // 2: أذان الحرم المكي (علي ملا)
-            "sound_alafasy",         // 3: أذان الشيخ مشاري العفاسي
-            "sound_iron_siren"       // 4: الجرس الحديدي + صفارة الطوارئ
+            "sound_qum_ya_akhi",
+            "sound_fajr_makkah",
+            "sound_makkah_mulla",
+            "sound_alafasy",
+            "sound_iron_siren"
         };
 
         public static readonly string[] SoundLabels =
@@ -105,7 +179,7 @@ namespace FajrIronAlarm.Models
             PrayerId.Maghrib => "صلاة المغرب",
             PrayerId.Isha => "صلاة العشاء",
             PrayerId.LastThird => "قيام الليل (الثلث الأخير)",
-            PrayerId.Manual => "المنبه اليدوي",
+            PrayerId.Manual => "المنبه اليدوي الأساسي",
             _ => "الصلاة"
         };
 

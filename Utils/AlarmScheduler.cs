@@ -2,6 +2,7 @@ using System;
 using Android.App;
 using Android.Content;
 using FajrIronAlarm.Models;
+using FajrIronAlarm.Widgets;
 
 namespace FajrIronAlarm.Utils
 {
@@ -12,6 +13,9 @@ namespace FajrIronAlarm.Utils
         public const int BaseIqamah = 3000;
         public const int ReqWakeupCheck = 4001;
         public const int ReqMosqueSilentEnd = 4002;
+        public const int ReqRamadanSuhoor = 4010;
+        public const int ReqRamadanImsak = 4011;
+        public const int BaseExtraAlarms = 5000;
 
         public static void ScheduleAll(Context ctx)
         {
@@ -38,18 +42,13 @@ namespace FajrIronAlarm.Utils
                 DateTime target;
                 if (pid == PrayerId.Manual)
                 {
-                    int mh = AppPrefs.GetManualHour(ctx);
-                    int mm = AppPrefs.GetManualMinute(ctx);
-                    target = new DateTime(now.Year, now.Month, now.Day, mh, mm, 0);
-                    if (target <= now.AddSeconds(5)) target = target.AddDays(1);
+                    target = FindNextMatchingWeekday(now, AppPrefs.GetManualHour(ctx), AppPrefs.GetManualMinute(ctx), AppPrefs.GetManualDaysMask(ctx));
                 }
                 else
                 {
                     target = today.GetTime(pid).AddMinutes(offset);
                     if (target <= now.AddSeconds(5))
-                    {
                         target = tomorrow.GetTime(pid).AddMinutes(offset);
-                    }
                 }
 
                 if (mode != AlertMode.Disabled)
@@ -77,7 +76,57 @@ namespace FajrIronAlarm.Utils
                 }
             }
 
+            // جدولة وضع رمضان (السحور والإمساك قبل الفجر)
+            CancelCode(ctx, ReqRamadanSuhoor);
+            CancelCode(ctx, ReqRamadanImsak);
+            int fajrOffset = AppPrefs.GetPrayerOffsetMinutes(ctx, PrayerId.Fajr);
+
+            if (AppPrefs.IsRamadanSuhoorEnabled(ctx))
+            {
+                int sMin = AppPrefs.GetSuhoorMinutesBeforeFajr(ctx);
+                DateTime sTime = today.Fajr.AddMinutes(fajrOffset - sMin);
+                if (sTime <= now.AddSeconds(5))
+                    sTime = tomorrow.Fajr.AddMinutes(fajrOffset - sMin);
+                SetExact(ctx, ReqRamadanSuhoor, sTime, "RAMADAN_SUHOOR", PrayerId.Fajr);
+            }
+
+            if (AppPrefs.IsRamadanImsakEnabled(ctx))
+            {
+                int iMin = AppPrefs.GetImsakMinutesBeforeFajr(ctx);
+                DateTime iTime = today.Fajr.AddMinutes(fajrOffset - iMin);
+                if (iTime <= now.AddSeconds(5))
+                    iTime = tomorrow.Fajr.AddMinutes(fajrOffset - iMin);
+                SetExact(ctx, ReqRamadanImsak, iTime, "RAMADAN_IMSAK", PrayerId.Fajr);
+            }
+
+            // جدولة المنبهات اليدوية الإضافية المتعددة
+            for (int k = 0; k < 20; k++) CancelCode(ctx, BaseExtraAlarms + k);
+            var extras = AppPrefs.GetExtraAlarms(ctx);
+            for (int i = 0; i < Math.Min(extras.Count, 20); i++)
+            {
+                var item = extras[i];
+                if (!item.Enabled) continue;
+                DateTime nextEx = FindNextMatchingWeekday(now, item.Hour, item.Minute, item.DaysMask);
+                SetExact(ctx, BaseExtraAlarms + i, nextEx, item.IsIronMode ? "EXTRA_IRON" : "EXTRA_NORMAL", PrayerId.Manual, item.Label);
+            }
+
             NotificationHelper.UpdatePersistentNotification(ctx);
+            FajrWidgetProvider.RefreshAllWidgets(ctx);
+        }
+
+        public static DateTime FindNextMatchingWeekday(DateTime now, int hour, int minute, int daysMask)
+        {
+            if (daysMask <= 0) daysMask = 127;
+            for (int addDays = 0; addDays <= 7; addDays++)
+            {
+                DateTime candidate = new DateTime(now.Year, now.Month, now.Day, hour, minute, 0).AddDays(addDays);
+                if (candidate <= now.AddSeconds(5)) continue;
+                int bit = 1 << (int)candidate.DayOfWeek;
+                if ((daysMask & bit) != 0)
+                    return candidate;
+            }
+            DateTime fallback = new DateTime(now.Year, now.Month, now.Day, hour, minute, 0);
+            return fallback <= now.AddSeconds(5) ? fallback.AddDays(1) : fallback;
         }
 
         public static void ScheduleWakeupCheck(Context ctx, PrayerId pid, int minutes = 5)
@@ -92,13 +141,15 @@ namespace FajrIronAlarm.Utils
             SetExact(ctx, ReqMosqueSilentEnd, DateTime.Now.AddMinutes(durationMin), "MOSQUE_SILENT_END", PrayerId.Fajr);
         }
 
-        private static void SetExact(Context ctx, int reqCode, DateTime triggerTime, string eventKind, PrayerId pid)
+        private static void SetExact(Context ctx, int reqCode, DateTime triggerTime, string eventKind, PrayerId pid, string customTitle = "")
         {
             var am = (AlarmManager)ctx.GetSystemService(Context.AlarmService)!;
             var intent = new Intent(ctx, typeof(AlarmReceiver));
             intent.SetAction("com.yasser.fajrironalarm.TRIGGER_EVENT");
             intent.PutExtra("EVENT_KIND", eventKind);
             intent.PutExtra("PRAYER_ID", (int)pid);
+            if (!string.IsNullOrEmpty(customTitle))
+                intent.PutExtra("CUSTOM_TITLE", customTitle);
 
             var flags = PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable;
             var pi = PendingIntent.GetBroadcast(ctx, reqCode, intent, flags)!;
